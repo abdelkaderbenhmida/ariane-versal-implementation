@@ -20,6 +20,7 @@
  */
 
 import std_cache_pkg::*;
+import ariane_axi::*;
 
 module axi_adapter2 #(
     parameter int unsigned DATA_WORDS          = 4, // data width in dwords, this is also the maximum burst length, must be >=2
@@ -80,7 +81,7 @@ module axi_adapter2 #(
     assign wr_single_req       = (wr_blen_i == 0);
 
     // address
-    assign axi_req_o.aw.burst  = (wr_single_req) ? 2'b00 : 2'b01;  // fixed size for single request and incremental transfer for everything else
+    assign axi_req_o.aw.burst  = (wr_single_req) ? axi_pkg::FIXED : axi_pkg::INCR;  // fixed size for single request and incremental transfer for everything else
     assign axi_req_o.aw.addr   = wr_addr_i;
     assign axi_req_o.aw.size   = wr_size_i;
     assign axi_req_o.aw.len    = wr_blen_i;
@@ -244,9 +245,9 @@ module axi_adapter2 #(
     // address
     // in case of a single request or wrapping transfer we can simply begin at the address, if we want to request a cache-line
     // with an incremental transfer we need to output the corresponding base address of the cache line
-    assign axi_req_o.ar.burst  = (rd_single_req)       ? 2'b00 :
-                                 (CRITICAL_WORD_FIRST) ? 2'b10 :
-                                                         2'b01;  // wrapping transfer in case of a critical word first strategy
+    assign axi_req_o.ar.burst  = (rd_single_req)       ? axi_pkg::FIXED :
+                                 (CRITICAL_WORD_FIRST) ? axi_pkg::WRAP :
+                                                         axi_pkg::INCR;  // wrapping transfer in case of a critical word first strategy
     assign axi_req_o.ar.addr   = rd_addr_i;
     assign axi_req_o.ar.size   = rd_size_i;
     assign axi_req_o.ar.len    = rd_blen_i;

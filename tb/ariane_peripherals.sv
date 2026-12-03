@@ -467,11 +467,11 @@ module ariane_peripherals #(
 
         assign spi.b_valid = spi.aw_valid;
         assign spi.b_id = spi.aw_id;
-        assign spi.b_resp = axi_pkg::RESP_SLVERR;
+        assign spi.b_resp = axi_pkg::SLVERR;
         assign spi.b_user = '0;
 
         assign spi.r_valid = spi.ar_valid;
-        assign spi.r_resp = axi_pkg::RESP_SLVERR;
+        assign spi.r_resp = axi_pkg::SLVERR;
         assign spi.r_data = 'hdeadbeef;
         assign spi.r_last = 1'b1;
     end
@@ -492,11 +492,11 @@ module ariane_peripherals #(
 
         assign ethernet.b_valid = ethernet.aw_valid;
         assign ethernet.b_id = ethernet.aw_id;
-        assign ethernet.b_resp = axi_pkg::RESP_SLVERR;
+        assign ethernet.b_resp = axi_pkg::SLVERR;
         assign ethernet.b_user = '0;
 
         assign ethernet.r_valid = ethernet.ar_valid;
-        assign ethernet.r_resp = axi_pkg::RESP_SLVERR;
+        assign ethernet.r_resp = axi_pkg::SLVERR;
         assign ethernet.r_data = 'hdeadbeef;
         assign ethernet.r_last = 1'b1;
     end

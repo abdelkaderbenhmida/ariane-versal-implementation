@@ -74,6 +74,7 @@ module amo_buffer (
         .empty_o      ( ready_o          ),
         .alm_full_o   (  ), // left open
         .alm_empty_o  (  ), // left open
+        .usage_o      (  ), // left open
         .data_i       ( amo_data_in      ),
         .push_i       ( valid_i          ),
         .data_o       ( amo_data_out     ),

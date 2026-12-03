@@ -13,15 +13,14 @@
 // Date: 15.08.2018
 // Description: SRAM wrapper for FPGA (requires the fpga-support submodule)
 //
-// Note: the wrapped module contains two different implementations for
-// ALTERA and XILINX tools, since these follow different coding styles for
-// inferrable RAMS with byte enable. define `FPGA_TARGET_XILINX or
-// `FPGA_TARGET_ALTERA in your build environment (default is ALTERA)
+// Note: the wrapped module uses multiple 64-bit SyncSpRamBeNx64 instances
+// to build wider memories. This is the original implementation pattern.
 
 module sram #(
-    parameter DATA_WIDTH = 64,
-    parameter NUM_WORDS  = 1024,
-    parameter OUT_REGS   = 0    // enables output registers in FPGA macro (read lat = 2)
+    parameter DATA_WIDTH   = 64,
+    parameter NUM_WORDS    = 1024,
+    parameter OUT_REGS     = 1,    // enables output registers in FPGA macro (read lat = 2)
+    parameter INIT_FILE    = ""    // hex file to preload memory
 )(
    input  logic                          clk_i,
    input  logic                          rst_ni,
@@ -33,41 +32,36 @@ module sram #(
    output logic [DATA_WIDTH-1:0]         rdata_o
 );
 
-localparam DATA_WIDTH_ALIGNED = ((DATA_WIDTH+63)/64)*64;
-localparam BE_WIDTH_ALIGNED   = (((DATA_WIDTH+7)/8+7)/8)*8;
+localparam int DATA_WIDTH_ALIGNED = ((DATA_WIDTH+63)/64)*64;
+localparam int NUM_BANKS = DATA_WIDTH_ALIGNED / 64;
 
 logic [DATA_WIDTH_ALIGNED-1:0]  wdata_aligned;
-logic [BE_WIDTH_ALIGNED-1:0]    be_aligned;
 logic [DATA_WIDTH_ALIGNED-1:0]  rdata_aligned;
 
 // align to 64 bits for inferrable macro below
 always_comb begin : p_align
-    wdata_aligned                    ='0;
-    be_aligned                       ='0;
-    wdata_aligned[DATA_WIDTH-1:0]    = wdata_i;
-    be_aligned[BE_WIDTH_ALIGNED-1:0] = be_i;
-
+    wdata_aligned = '0;
+    wdata_aligned[DATA_WIDTH-1:0] = wdata_i;
     rdata_o = rdata_aligned[DATA_WIDTH-1:0];
 end
 
 genvar k;
 generate
-    for (k = 0; k<(DATA_WIDTH+63)/64; k++) begin
-        // unused byte-enable segments (8bits) are culled by the tool
+    for (k = 0; k < NUM_BANKS; k++) begin : g_bank
         SyncSpRamBeNx64 #(
           .ADDR_WIDTH($clog2(NUM_WORDS)),
           .DATA_DEPTH(NUM_WORDS),
-          .OUT_REGS (0),
-          .SIM_INIT (2)
+          .OUT_REGS (OUT_REGS),
+          .SIM_INIT (2),
+          .INIT_FILE(INIT_FILE)
         ) i_ram (
-           .Clk_CI    ( clk_i                     ),
-           .Rst_RBI   ( rst_ni                    ),
-           .CSel_SI   ( req_i                     ),
-           .WrEn_SI   ( we_i                      ),
-           .BEn_SI    ( be_aligned[k*8 +: 8]      ),
-           .WrData_DI ( wdata_aligned[k*64 +: 64] ),
-           .Addr_DI   ( addr_i                    ),
-           .RdData_DO ( rdata_aligned[k*64 +: 64] )
+           .Clk_CI    ( clk_i                           ),
+           .Rst_RBI   ( rst_ni                          ),
+           .CSel_SI   ( req_i                           ),
+           .WrEn_SI   ( we_i                            ),
+           .WrData_DI ( wdata_aligned[k*64 +: 64]       ),
+           .Addr_DI   ( addr_i                          ),
+           .RdData_DO ( rdata_aligned[k*64 +: 64]       )
         );
     end
 endgenerate

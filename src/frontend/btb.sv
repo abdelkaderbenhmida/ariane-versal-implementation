@@ -70,7 +70,7 @@ module btb #(
         if (~rst_ni) begin
             // Bias the branches to be taken upon first arrival
             for (int i = 0; i < NR_ENTRIES; i++)
-                btb_q[i] <= '{default: 0};
+                btb_q[i] <= '0;
         end else begin
             // evict all entries
             if (flush_i) begin

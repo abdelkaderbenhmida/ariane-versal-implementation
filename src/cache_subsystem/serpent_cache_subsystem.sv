@@ -19,6 +19,7 @@
 //              L1.5 interface.
 
 import ariane_pkg::*;
+import ariane_axi::*;
 import serpent_cache_pkg::*;
 
 module serpent_cache_subsystem #(

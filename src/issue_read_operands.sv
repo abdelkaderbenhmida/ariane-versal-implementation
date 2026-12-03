@@ -398,8 +398,8 @@ module issue_read_operands #(
     // ----------------------
     always_ff @(posedge clk_i or negedge rst_ni) begin
         if (~rst_ni) begin
-            operand_a_q           <= '{default: 0};
-            operand_b_q           <= '{default: 0};
+            operand_a_q           <= '0;
+            operand_b_q           <= '0;
             imm_q                 <= 64'b0;
             alu_valid_q           <= 1'b0;
             branch_valid_q        <= 1'b0;
@@ -414,7 +414,7 @@ module issue_read_operands #(
             trans_id_q            <= 5'b0;
             pc_o                  <= 64'b0;
             is_compressed_instr_o <= 1'b0;
-            branch_predict_o      <= '{default: 0};
+            branch_predict_o      <= '0;
         end else begin
             operand_a_q           <= operand_a_n;
             operand_b_q           <= operand_b_n;

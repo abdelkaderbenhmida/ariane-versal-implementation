@@ -15,6 +15,7 @@
 //              write-back data cache.
 
 import ariane_pkg::*;
+import ariane_axi::*;
 import std_cache_pkg::*;
 
 module std_cache_subsystem #(

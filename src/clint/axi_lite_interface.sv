@@ -13,6 +13,8 @@
 // Description: AXI Lite compatible interface
 //
 
+import ariane_axi::*;
+
 module axi_lite_interface #(
     parameter int unsigned AXI_ADDR_WIDTH = 64,
     parameter int unsigned AXI_DATA_WIDTH = 64,
@@ -46,8 +48,8 @@ module axi_lite_interface #(
     // set r_last to one as defined by the AXI4 - Lite standard
     assign axi_resp_o.r.last = 1'b1;
     // we do not support any errors so set response flag to all zeros
-    assign axi_resp_o.b.resp = 2'b0;
-    assign axi_resp_o.r.resp = 2'b0;
+    assign axi_resp_o.b.resp = axi_pkg::OKAY;
+    assign axi_resp_o.r.resp = axi_pkg::OKAY;
     // output data which we want to write to the slave
     assign data_o = axi_req_i.w.data;
     // ------------------------

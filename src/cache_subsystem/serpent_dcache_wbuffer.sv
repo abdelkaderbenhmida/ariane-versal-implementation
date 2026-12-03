@@ -210,6 +210,7 @@ fifo_v2 #(
     .empty_o    ( rtrn_empty       ),
     .alm_full_o (                  ),
     .alm_empty_o(                  ),
+    .usage_o    (                  ),
     .data_i     ( miss_rtrn_id_i   ),
     .push_i     ( miss_rtrn_vld_i  ),
     .data_o     ( rtrn_id          ),

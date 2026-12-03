@@ -57,13 +57,12 @@ module plic_claim_complete_tracker #(
     logic                   save_claims_array_q [NUM_GATEWAYS+1][NUM_TARGETS];
     logic                   complete_array      [NUM_GATEWAYS+1][NUM_TARGETS];
 
-    logic [ID_BITWIDTH-1:0] complete_id;
-
 
     // for handling claims
     for (genvar counter = 0; counter < NUM_TARGETS; counter++) begin
         always_ff @(posedge clk_i or negedge rst_ni) begin : proc_target
             integer id;
+            automatic logic [ID_BITWIDTH-1:0] complete_id;
 
             if (~rst_ni) begin
                 claimed_gateways_q[counter]         <= '0;

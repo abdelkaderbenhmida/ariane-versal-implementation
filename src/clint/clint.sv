@@ -13,6 +13,8 @@
 // Description: A RISC-V privilege spec 1.11 (WIP) compatible CLINT (core local interrupt controller)
 //
 
+import ariane_axi::*;
+
 // Platforms provide a real-time counter, exposed as a memory-mapped machine-mode register, mtime. mtime must run at
 // constant frequency, and the platform must provide a mechanism for determining the timebase of mtime (device tree).
 

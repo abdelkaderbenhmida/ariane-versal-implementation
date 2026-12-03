@@ -7,7 +7,7 @@
 // this License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
 // CONDITIONS OF ANY KIND, either express or implied. See the License for the
 // specific language governing permissions and limitations under the License.
-
+//
 // Description: Xilinx FPGA top-level
 // Author: Florian Zaruba <zarubaf@iis.ee.ethz.ch>
 
@@ -68,20 +68,34 @@ module ariane_xilinx (
   output wire [7:0]    pci_exp_txn     ,
   input  wire [7:0]    pci_exp_rxp     ,
   input  wire [7:0]    pci_exp_rxn     ,
+`elsif VCK190
+  // System
+  input  logic         sys_clk_p,        // 200 MHz Si5332 (AE42/AF43, LVDS15)
+  input  logic         sys_clk_n,
+  input  logic         cpu_resetn,       // GPIO_PB0 (G37, active low)
+  // PL UART (using DC PL GPIO pins K35/L34)
+  input  logic         uart_rx,          // K33 (uart2_bank306_rx, CP2105)
+  output logic         uart_tx,          // L33 (uart2_bank306_tx, CP2105)
+  // GPIO
+  output logic [3:0]   led,              // User LEDs (4): H34, J33, K36, L35
+  input  logic         btn               // Push button GPIO_PB1 (G36). GPIO_PB0/G37 is cpu_resetn, not re-readable as GPIO.
+  // JTAG - use BSCANE2 primitive internally, no fabric pins
+  // Optional PCIe CPM5 (not used in BRAM build)
+  // output logic [7:0]   pci_exp_txp,
+  // output logic [7:0]   pci_exp_txn,
+  // input  logic [7:0]   pci_exp_rxp,
+  // input  logic [7:0]   pci_exp_rxn
 `endif
-  // SPI
+`ifdef GENESYSII
+  // SPI (used for GENESYSII only)
   output logic        spi_mosi    ,
   input  logic        spi_miso    ,
   output logic        spi_ss      ,
-  output logic        spi_clk_o   ,
-  // common part
-  input  logic        tck         ,
-  input  logic        tms         ,
-  input  logic        trst_n      ,
-  input  logic        tdi         ,
-  output logic        tdo         ,
-  input  logic        rx          ,
-  output logic        tx
+  output logic        spi_clk_o
+`endif
+`ifdef VCK190
+  // No extra ports for VCK190
+`endif
 );
 // 24 MByte in 8 byte words
 localparam NumWords = (24 * 1024 * 1024) / 8;
@@ -114,6 +128,7 @@ logic ndmreset_n;
 logic debug_req_irq;
 logic time_irq;
 logic ipi;
+logic timer_irq;
 
 logic clk;
 logic eth_clk;
@@ -133,6 +148,9 @@ assign cpu_resetn = ~cpu_reset;
 `elsif GENESYSII
 logic cpu_reset;
 assign cpu_reset  = ~cpu_resetn;
+`elsif VCK190
+// VCK190: cpu_resetn is active low from SW4, pl0_resetn from CIPS is active low
+// No polarity switch needed for cpu_resetn
 `endif
 
 logic pll_locked;
@@ -159,15 +177,13 @@ assign test_en    = 1'b0;
 logic [NBSlave-1:0] pc_asserted;
 
 rstgen i_rstgen_main (
-    .clk_i        ( clk                      ),
-    .rst_ni       ( pll_locked & (~ndmreset) ),
-    .test_mode_i  ( test_en                  ),
-    .rst_no       ( ndmreset_n               ),
-    .init_no      (                          ) // keep open
+    .clk_i        ( clk                                ),
+    .rst_ni       ( pll_locked & (~ndmreset) & cpu_resetn ),
+    .test_mode_i  ( test_en                            ),
+    .rst_no       ( ndmreset_n                         ),
+    .init_no      (                                    ) // keep open
 );
 
-assign rst_n = ~ddr_sync_reset;
-assign rst = ddr_sync_reset;
 
 // ---------------
 // AXI Xbar
@@ -188,6 +204,9 @@ axi_node_wrap_with_slices #(
     .test_en_i    ( test_en    ),
     .slave        ( slave      ),
     .master       ( master     ),
+    // A concatenation assigned to an unpacked array port is mapped right to
+    // left, i.e. the rightmost entry lands in master[0]. With master[0] ==
+    // DRAM this means the list must end with DRAMBase.
     .start_addr_i ({
         ariane_soc::DebugBase,
         ariane_soc::ROMBase,
@@ -213,7 +232,8 @@ axi_node_wrap_with_slices #(
 );
 
 // ---------------
-// Debug Module
+// Debug Module - JTAG disabled (tie inputs to inactive)
+// JTAG via BSCANE2 not available for Versal; use external JTAG if needed
 // ---------------
 dmi_jtag i_dmi_jtag (
     .clk_i                ( clk                  ),
@@ -226,12 +246,11 @@ dmi_jtag i_dmi_jtag (
     .dmi_resp_valid_i     ( debug_resp_valid     ),
     .dmi_resp_ready_o     ( debug_resp_ready     ),
     .dmi_resp_i           ( debug_resp           ),
-    .tck_i                ( tck    ),
-    .tms_i                ( tms    ),
-    .trst_ni              ( trst_n ),
-    .td_i                 ( tdi    ),
-    .td_o                 ( tdo    ),
-    .tdo_oe_o             (        )
+    .tck_i                ( 1'b0                 ),
+    .tms_i                ( 1'b0                 ),
+    .trst_ni              ( 1'b1                 ),
+    .td_i                 ( 1'b0                 ),
+    .td_o                 (                      )
 );
 
 ariane_axi::req_t    dm_axi_m_req,  dm_axi_s_req;
@@ -355,6 +374,7 @@ bootrom i_bootrom (
 // ---------------
 // Peripherals
 // ---------------
+`ifdef GENESYSII
 ariane_peripherals #(
     .AxiAddrWidth ( AxiAddrWidth     ),
     .AxiDataWidth ( AxiDataWidth     ),
@@ -362,13 +382,8 @@ ariane_peripherals #(
     .AxiUserWidth ( AxiUserWidth     ),
     .InclUART     ( 1'b1             ),
     .InclGPIO     ( 1'b1             ),
-    `ifdef GENESYSII
     .InclSPI      ( 1'b1         ),
     .InclEthernet ( 1'b1         )
-    `elsif VCU118
-    .InclSPI      ( 1'b0         ),
-    .InclEthernet ( 1'b0         )
-    `endif
 ) i_ariane_peripherals (
     .clk_i        ( clk                          ),
     .clk_200MHz_i ( ddr_clock_out                ),
@@ -399,12 +414,82 @@ ariane_peripherals #(
     .leds_o         ( led                         ),
     .dip_switches_i ( sw                          )
 );
+`elsif VCU118
+ariane_peripherals #(
+    .AxiAddrWidth ( AxiAddrWidth     ),
+    .AxiDataWidth ( AxiDataWidth     ),
+    .AxiIdWidth   ( AxiIdWidthSlaves ),
+    .AxiUserWidth ( AxiUserWidth     ),
+    .InclUART     ( 1'b1             ),
+    .InclGPIO     ( 1'b1             ),
+    .InclSPI      ( 1'b0         ),
+    .InclEthernet ( 1'b0         )
+) i_ariane_peripherals (
+    .clk_i        ( clk                          ),
+    .clk_200MHz_i ( ddr_clock_out                ),
+    .rst_ni       ( ndmreset_n                   ),
+    .plic         ( master[ariane_soc::PLIC]     ),
+    .uart         ( master[ariane_soc::UART]     ),
+    .spi          ( master[ariane_soc::SPI]      ),
+    .gpio         ( master[ariane_soc::GPIO]     ),
+    .eth_clk_i    ( eth_clk                      ),
+    .ethernet     ( master[ariane_soc::Ethernet] ),
+    .irq_o        ( irq                          ),
+    .rx_i         ( rx                           ),
+    .tx_o         ( tx                           ),
+    .spi_clk_o      ( spi_clk_o                   ),
+    .spi_mosi       ( spi_mosi                    ),
+    .spi_miso       ( spi_miso                    ),
+    .spi_ss         ( spi_ss                      ),
+    .leds_o         ( led                         ),
+    .dip_switches_i ( sw                          )
+);
+`elsif VCK190
+// VCK190-specific signals
+// Removed: ddr_ui_clk, ddr_ui_rstn, ddr_calib_done, spi_*
+
+ariane_peripherals #(
+    .AxiAddrWidth ( AxiAddrWidth     ),
+    .AxiDataWidth ( AxiDataWidth     ),
+    .AxiIdWidth   ( AxiIdWidthSlaves ),
+    .AxiUserWidth ( AxiUserWidth     ),
+    .LED_WIDTH    ( 4                ),
+    .InclUART     ( 1'b1             ),  // Enable UART
+    .InclGPIO     ( 1'b1             ),
+    .InclSPI      ( 1'b0             ),
+    .InclEthernet ( 1'b0             )
+) i_ariane_peripherals (
+    .clk_i            ( clk                          ),
+    .clk_200MHz_i     ( clk                          ),  // Use main clock
+    .rst_ni           ( ndmreset_n                   ),
+    .plic             ( master[ariane_soc::PLIC]     ),
+    .uart             ( master[ariane_soc::UART]     ),
+    .spi              ( master[ariane_soc::SPI]      ),
+    .gpio             ( master[ariane_soc::GPIO]     ),
+    .eth_clk_i        ( eth_clk                      ),
+    .ethernet         ( master[ariane_soc::Ethernet] ),
+    .irq_o            ( irq                          ),
+    .rx_i             ( uart_rx                      ),
+    .tx_o             ( uart_tx                      ),
+    .spi_clk_o        ( /* open */                   ),
+    .spi_mosi         ( /* open */                   ),
+    .spi_miso         ( 1'b0                         ),
+    .spi_ss           ( /* open */                   ),
+    .leds_o           ( led                          ),  // 4 LEDs
+    .dip_switches_i   ( {7'b0, btn}                  ) // 1 real button (PB1) + 7 zeros
+);
+`endif
+
+
+
+
 
 // ---------------------
 // Board peripherals
 // ---------------------
+`ifdef GENESYSII
 // ---------------
-// DDR
+// DDR (Genesys-2: DDR3 via MIG)
 // ---------------
 logic [AxiIdWidthSlaves-1:0] s_axi_awid;
 logic [AxiAddrWidth-1:0]     s_axi_awaddr;
@@ -544,7 +629,6 @@ xlnx_clk_gen i_xlnx_clk_gen (
   .clk_in1  ( ddr_clock_out )
 );
 
-`ifdef GENESYSII
 fan_ctrl i_fan_ctrl (
     .clk_i         ( clk        ),
     .rst_ni        ( ndmreset_n ),
@@ -622,40 +706,180 @@ xlnx_mig_7_ddr3 i_ddr (
     .sys_rst             ( cpu_resetn )
 );
 `elsif VCU118
+// ---------------
+// DDR (VCU118: DDR4 via MIG + width converter)
+// ---------------
+logic [AxiIdWidthSlaves-1:0] s_axi_awid;
+logic [AxiAddrWidth-1:0]     s_axi_awaddr;
+logic [7:0]                  s_axi_awlen;
+logic [2:0]                  s_axi_awsize;
+logic [1:0]                  s_axi_awburst;
+logic [0:0]                  s_axi_awlock;
+logic [3:0]                  s_axi_awcache;
+logic [2:0]                  s_axi_awprot;
+logic [3:0]                  s_axi_awregion;
+logic [3:0]                  s_axi_awqos;
+logic                        s_axi_awvalid;
+logic                        s_axi_awready;
+logic [AxiDataWidth-1:0]     s_axi_wdata;
+logic [AxiDataWidth/8-1:0]   s_axi_wstrb;
+logic                        s_axi_wlast;
+logic                        s_axi_wvalid;
+logic                        s_axi_wready;
+logic [AxiIdWidthSlaves-1:0] s_axi_bid;
+logic [1:0]                  s_axi_bresp;
+logic                        s_axi_bvalid;
+logic                        s_axi_bready;
+logic [AxiIdWidthSlaves-1:0] s_axi_arid;
+logic [AxiAddrWidth-1:0]     s_axi_araddr;
+logic [7:0]                  s_axi_arlen;
+logic [2:0]                  s_axi_arsize;
+logic [1:0]                  s_axi_arburst;
+logic [0:0]                  s_axi_arlock;
+logic [3:0]                  s_axi_arcache;
+logic [2:0]                  s_axi_arprot;
+logic [3:0]                  s_axi_arregion;
+logic [3:0]                  s_axi_arqos;
+logic                        s_axi_arvalid;
+logic                        s_axi_arready;
+logic [AxiIdWidthSlaves-1:0] s_axi_rid;
+logic [AxiDataWidth-1:0]     s_axi_rdata;
+logic [1:0]                  s_axi_rresp;
+logic                        s_axi_rlast;
+logic                        s_axi_rvalid;
+logic                        s_axi_rready;
 
-  logic [63:0]  dram_dwidth_axi_awaddr;
-  logic [7:0]   dram_dwidth_axi_awlen;
-  logic [2:0]   dram_dwidth_axi_awsize;
-  logic [1:0]   dram_dwidth_axi_awburst;
-  logic [0:0]   dram_dwidth_axi_awlock;
-  logic [3:0]   dram_dwidth_axi_awcache;
-  logic [2:0]   dram_dwidth_axi_awprot;
-  logic [3:0]   dram_dwidth_axi_awqos;
-  logic         dram_dwidth_axi_awvalid;
-  logic         dram_dwidth_axi_awready;
-  logic [511:0] dram_dwidth_axi_wdata;
-  logic [63:0]  dram_dwidth_axi_wstrb;
-  logic         dram_dwidth_axi_wlast;
-  logic         dram_dwidth_axi_wvalid;
-  logic         dram_dwidth_axi_wready;
-  logic         dram_dwidth_axi_bready;
-  logic [1:0]   dram_dwidth_axi_bresp;
-  logic         dram_dwidth_axi_bvalid;
-  logic [63:0]  dram_dwidth_axi_araddr;
-  logic [7:0]   dram_dwidth_axi_arlen;
-  logic [2:0]   dram_dwidth_axi_arsize;
-  logic [1:0]   dram_dwidth_axi_arburst;
-  logic [0:0]   dram_dwidth_axi_arlock;
-  logic [3:0]   dram_dwidth_axi_arcache;
-  logic [2:0]   dram_dwidth_axi_arprot;
-  logic [3:0]   dram_dwidth_axi_arqos;
-  logic         dram_dwidth_axi_arvalid;
-  logic         dram_dwidth_axi_arready;
-  logic         dram_dwidth_axi_rready;
-  logic         dram_dwidth_axi_rlast;
-  logic         dram_dwidth_axi_rvalid;
-  logic [1:0]   dram_dwidth_axi_rresp;
-  logic [511:0] dram_dwidth_axi_rdata;
+assign master[ariane_soc::DRAM].r_user = '0;
+assign master[ariane_soc::DRAM].b_user = '0;
+
+xlnx_axi_clock_converter i_xlnx_axi_clock_converter_ddr (
+  .s_axi_aclk     ( clk                                ),
+  .s_axi_aresetn  ( ndmreset_n                         ),
+  .s_axi_awid     ( master[ariane_soc::DRAM].aw_id     ),
+  .s_axi_awaddr   ( master[ariane_soc::DRAM].aw_addr   ),
+  .s_axi_awlen    ( master[ariane_soc::DRAM].aw_len    ),
+  .s_axi_awsize   ( master[ariane_soc::DRAM].aw_size   ),
+  .s_axi_awburst  ( master[ariane_soc::DRAM].aw_burst  ),
+  .s_axi_awlock   ( master[ariane_soc::DRAM].aw_lock   ),
+  .s_axi_awcache  ( master[ariane_soc::DRAM].aw_cache  ),
+  .s_axi_awprot   ( master[ariane_soc::DRAM].aw_prot   ),
+  .s_axi_awregion ( master[ariane_soc::DRAM].aw_region ),
+  .s_axi_awqos    ( master[ariane_soc::DRAM].aw_qos    ),
+  .s_axi_awvalid  ( master[ariane_soc::DRAM].aw_valid  ),
+  .s_axi_awready  ( master[ariane_soc::DRAM].aw_ready  ),
+  .s_axi_wdata    ( master[ariane_soc::DRAM].w_data    ),
+  .s_axi_wstrb    ( master[ariane_soc::DRAM].w_strb    ),
+  .s_axi_wlast    ( master[ariane_soc::DRAM].w_last    ),
+  .s_axi_wvalid   ( master[ariane_soc::DRAM].w_valid   ),
+  .s_axi_wready   ( master[ariane_soc::DRAM].w_ready   ),
+  .s_axi_bid      ( master[ariane_soc::DRAM].b_id      ),
+  .s_axi_bresp    ( master[ariane_soc::DRAM].b_resp    ),
+  .s_axi_bvalid   ( master[ariane_soc::DRAM].b_valid   ),
+  .s_axi_bready   ( master[ariane_soc::DRAM].b_ready   ),
+  .s_axi_arid     ( master[ariane_soc::DRAM].ar_id     ),
+  .s_axi_araddr   ( master[ariane_soc::DRAM].ar_addr   ),
+  .s_axi_arlen    ( master[ariane_soc::DRAM].ar_len    ),
+  .s_axi_arsize   ( master[ariane_soc::DRAM].ar_size   ),
+  .s_axi_arburst  ( master[ariane_soc::DRAM].ar_burst  ),
+  .s_axi_arlock   ( master[ariane_soc::DRAM].ar_lock   ),
+  .s_axi_arcache  ( master[ariane_soc::DRAM].ar_cache  ),
+  .s_axi_arprot   ( master[ariane_soc::DRAM].ar_prot   ),
+  .s_axi_arregion ( master[ariane_soc::DRAM].ar_region ),
+  .s_axi_arqos    ( master[ariane_soc::DRAM].ar_qos    ),
+  .s_axi_arvalid  ( master[ariane_soc::DRAM].ar_valid  ),
+  .s_axi_arready  ( master[ariane_soc::DRAM].ar_ready  ),
+  .s_axi_rid      ( master[ariane_soc::DRAM].r_id      ),
+  .s_axi_rdata    ( master[ariane_soc::DRAM].r_data    ),
+  .s_axi_rresp    ( master[ariane_soc::DRAM].r_resp    ),
+  .s_axi_rlast    ( master[ariane_soc::DRAM].r_last    ),
+  .s_axi_rvalid   ( master[ariane_soc::DRAM].r_valid   ),
+  .s_axi_rready   ( master[ariane_soc::DRAM].r_ready   ),
+  // to size converter
+  .m_axi_aclk     ( ddr_clock_out                      ),
+  .m_axi_aresetn  ( ndmreset_n                         ),
+  .m_axi_awid     ( s_axi_awid                         ),
+  .m_axi_awaddr   ( s_axi_awaddr                       ),
+  .m_axi_awlen    ( s_axi_awlen                        ),
+  .m_axi_awsize   ( s_axi_awsize                       ),
+  .m_axi_awburst  ( s_axi_awburst                      ),
+  .m_axi_awlock   ( s_axi_awlock                       ),
+  .m_axi_awcache  ( s_axi_awcache                      ),
+  .m_axi_awprot   ( s_axi_awprot                       ),
+  .m_axi_awregion ( s_axi_awregion                     ),
+  .m_axi_awqos    ( s_axi_awqos                        ),
+  .m_axi_awvalid  ( s_axi_awvalid                      ),
+  .m_axi_awready  ( s_axi_awready                      ),
+  .m_axi_wdata    ( s_axi_wdata                        ),
+  .m_axi_wstrb    ( s_axi_wstrb                        ),
+  .m_axi_wlast    ( s_axi_wlast                        ),
+  .m_axi_wvalid   ( s_axi_wvalid                       ),
+  .m_axi_wready   ( s_axi_wready                       ),
+  .m_axi_bid      ( s_axi_bid                          ),
+  .m_axi_bresp    ( s_axi_bresp                        ),
+  .m_axi_bvalid   ( s_axi_bvalid                       ),
+  .m_axi_bready   ( s_axi_bready                       ),
+  .m_axi_arid     ( s_axi_arid                         ),
+  .m_axi_araddr   ( s_axi_araddr                       ),
+  .m_axi_arlen    ( s_axi_arlen                        ),
+  .m_axi_arsize   ( s_axi_arsize                       ),
+  .m_axi_arburst  ( s_axi_arburst                      ),
+  .m_axi_arlock   ( s_axi_arlock                       ),
+  .m_axi_arcache  ( s_axi_arcache                      ),
+  .m_axi_arprot   ( s_axi_arprot                       ),
+  .m_axi_arregion ( s_axi_arregion                     ),
+  .m_axi_arqos    ( s_axi_arqos                        ),
+  .m_axi_arvalid  ( s_axi_arvalid                      ),
+  .m_axi_arready  ( s_axi_arready                      ),
+  .m_axi_rid      ( s_axi_rid                          ),
+  .m_axi_rdata    ( s_axi_rdata                        ),
+  .m_axi_rresp    ( s_axi_rresp                        ),
+  .m_axi_rlast    ( s_axi_rlast                        ),
+  .m_axi_rvalid   ( s_axi_rvalid                       ),
+  .m_axi_rready   ( s_axi_rready                       )
+);
+
+xlnx_clk_gen i_xlnx_clk_gen (
+  .clk_out1 ( clk           ), // 50 MHz
+  .clk_out2 ( phy_tx_clk    ), // 125 MHz (for RGMII PHY)
+  .clk_out3 ( eth_clk       ), // 125 MHz quadrature
+  .reset    ( cpu_reset     ),
+  .locked   ( pll_locked    ),
+  .clk_in1  ( ddr_clock_out )
+);
+
+logic [63:0]  dram_dwidth_axi_awaddr;
+logic [7:0]   dram_dwidth_axi_awlen;
+logic [2:0]   dram_dwidth_axi_awsize;
+logic [1:0]   dram_dwidth_axi_awburst;
+logic [0:0]   dram_dwidth_axi_awlock;
+logic [3:0]   dram_dwidth_axi_awcache;
+logic [2:0]   dram_dwidth_axi_awprot;
+logic [3:0]   dram_dwidth_axi_awqos;
+logic         dram_dwidth_axi_awvalid;
+logic         dram_dwidth_axi_awready;
+logic [511:0] dram_dwidth_axi_wdata;
+logic [63:0]  dram_dwidth_axi_wstrb;
+logic         dram_dwidth_axi_wlast;
+logic         dram_dwidth_axi_wvalid;
+logic         dram_dwidth_axi_wready;
+logic         dram_dwidth_axi_bready;
+logic [1:0]   dram_dwidth_axi_bresp;
+logic         dram_dwidth_axi_bvalid;
+logic [63:0]  dram_dwidth_axi_araddr;
+logic [7:0]   dram_dwidth_axi_arlen;
+logic [2:0]   dram_dwidth_axi_arsize;
+logic [1:0]   dram_dwidth_axi_arburst;
+logic [0:0]   dram_dwidth_axi_arlock;
+logic [3:0]   dram_dwidth_axi_arcache;
+logic [2:0]   dram_dwidth_axi_arprot;
+logic [3:0]   dram_dwidth_axi_arqos;
+logic         dram_dwidth_axi_arvalid;
+logic         dram_dwidth_axi_arready;
+logic         dram_dwidth_axi_rready;
+logic         dram_dwidth_axi_rlast;
+logic         dram_dwidth_axi_rvalid;
+logic [1:0]   dram_dwidth_axi_rresp;
+logic [511:0] dram_dwidth_axi_rdata;
 
 axi_dwidth_converter_512_64 i_axi_dwidth_converter_512_64 (
   .s_axi_aclk     ( ddr_clock_out            ),
@@ -738,305 +962,305 @@ axi_dwidth_converter_512_64 i_axi_dwidth_converter_512_64 (
   .m_axi_rready   ( dram_dwidth_axi_rready   )
 );
 
-  ddr4_0 i_ddr (
-    .c0_init_calib_complete (                              ),
-    .dbg_clk                (                              ),
-    .c0_sys_clk_p           ( c0_sys_clk_p                 ),
-    .c0_sys_clk_n           ( c0_sys_clk_n                 ),
-    .dbg_bus                (                              ),
-    .c0_ddr4_adr            ( c0_ddr4_adr                  ),
-    .c0_ddr4_ba             ( c0_ddr4_ba                   ),
-    .c0_ddr4_cke            ( c0_ddr4_cke                  ),
-    .c0_ddr4_cs_n           ( c0_ddr4_cs_n                 ),
-    .c0_ddr4_dm_dbi_n       ( c0_ddr4_dm_dbi_n             ),
-    .c0_ddr4_dq             ( c0_ddr4_dq                   ),
-    .c0_ddr4_dqs_c          ( c0_ddr4_dqs_c                ),
-    .c0_ddr4_dqs_t          ( c0_ddr4_dqs_t                ),
-    .c0_ddr4_odt            ( c0_ddr4_odt                  ),
-    .c0_ddr4_bg             ( c0_ddr4_bg                   ),
-    .c0_ddr4_reset_n        ( c0_ddr4_reset_n              ),
-    .c0_ddr4_act_n          ( c0_ddr4_act_n                ),
-    .c0_ddr4_ck_c           ( c0_ddr4_ck_c                 ),
-    .c0_ddr4_ck_t           ( c0_ddr4_ck_t                 ),
-    .c0_ddr4_ui_clk         ( ddr_clock_out                ),
-    .c0_ddr4_ui_clk_sync_rst( ddr_sync_reset               ),
-    .c0_ddr4_aresetn        ( ndmreset_n                   ),
-    .c0_ddr4_s_axi_awid     ( '0                           ),
-    .c0_ddr4_s_axi_awaddr   ( dram_dwidth_axi_awaddr[30:0] ),
-    .c0_ddr4_s_axi_awlen    ( dram_dwidth_axi_awlen        ),
-    .c0_ddr4_s_axi_awsize   ( dram_dwidth_axi_awsize       ),
-    .c0_ddr4_s_axi_awburst  ( dram_dwidth_axi_awburst      ),
-    .c0_ddr4_s_axi_awlock   ( dram_dwidth_axi_awlock       ),
-    .c0_ddr4_s_axi_awcache  ( dram_dwidth_axi_awcache      ),
-    .c0_ddr4_s_axi_awprot   ( dram_dwidth_axi_awprot       ),
-    .c0_ddr4_s_axi_awqos    ( dram_dwidth_axi_awqos        ),
-    .c0_ddr4_s_axi_awvalid  ( dram_dwidth_axi_awvalid      ),
-    .c0_ddr4_s_axi_awready  ( dram_dwidth_axi_awready      ),
-    .c0_ddr4_s_axi_wdata    ( dram_dwidth_axi_wdata        ),
-    .c0_ddr4_s_axi_wstrb    ( dram_dwidth_axi_wstrb        ),
-    .c0_ddr4_s_axi_wlast    ( dram_dwidth_axi_wlast        ),
-    .c0_ddr4_s_axi_wvalid   ( dram_dwidth_axi_wvalid       ),
-    .c0_ddr4_s_axi_wready   ( dram_dwidth_axi_wready       ),
-    .c0_ddr4_s_axi_bready   ( dram_dwidth_axi_bready       ),
-    .c0_ddr4_s_axi_bid      (                              ),
-    .c0_ddr4_s_axi_bresp    ( dram_dwidth_axi_bresp        ),
-    .c0_ddr4_s_axi_bvalid   ( dram_dwidth_axi_bvalid       ),
-    .c0_ddr4_s_axi_arid     ( '0                           ),
-    .c0_ddr4_s_axi_araddr   ( dram_dwidth_axi_araddr[30:0] ),
-    .c0_ddr4_s_axi_arlen    ( dram_dwidth_axi_arlen        ),
-    .c0_ddr4_s_axi_arsize   ( dram_dwidth_axi_arsize       ),
-    .c0_ddr4_s_axi_arburst  ( dram_dwidth_axi_arburst      ),
-    .c0_ddr4_s_axi_arlock   ( dram_dwidth_axi_arlock       ),
-    .c0_ddr4_s_axi_arcache  ( dram_dwidth_axi_arcache      ),
-    .c0_ddr4_s_axi_arprot   ( dram_dwidth_axi_arprot       ),
-    .c0_ddr4_s_axi_arqos    ( dram_dwidth_axi_arqos        ),
-    .c0_ddr4_s_axi_arvalid  ( dram_dwidth_axi_arvalid      ),
-    .c0_ddr4_s_axi_arready  ( dram_dwidth_axi_arready      ),
-    .c0_ddr4_s_axi_rready   ( dram_dwidth_axi_rready       ),
-    .c0_ddr4_s_axi_rlast    ( dram_dwidth_axi_rlast        ),
-    .c0_ddr4_s_axi_rvalid   ( dram_dwidth_axi_rvalid       ),
-    .c0_ddr4_s_axi_rresp    ( dram_dwidth_axi_rresp        ),
-    .c0_ddr4_s_axi_rid      (                              ),
-    .c0_ddr4_s_axi_rdata    ( dram_dwidth_axi_rdata        ),
-    .sys_rst                ( cpu_reset                    )
-  );
+ddr4_0 i_ddr (
+  .c0_init_calib_complete (                              ),
+  .dbg_clk                (                              ),
+  .c0_sys_clk_p           ( c0_sys_clk_p                 ),
+  .c0_sys_clk_n           ( c0_sys_clk_n                 ),
+  .dbg_bus                (                              ),
+  .c0_ddr4_adr            ( c0_ddr4_adr                  ),
+  .c0_ddr4_ba             ( c0_ddr4_ba                   ),
+  .c0_ddr4_cke            ( c0_ddr4_cke                  ),
+  .c0_ddr4_cs_n           ( c0_ddr4_cs_n                 ),
+  .c0_ddr4_dm_dbi_n       ( c0_ddr4_dm_dbi_n             ),
+  .c0_ddr4_dq             ( c0_ddr4_dq                   ),
+  .c0_ddr4_dqs_c          ( c0_ddr4_dqs_c                ),
+  .c0_ddr4_dqs_t          ( c0_ddr4_dqs_t                ),
+  .c0_ddr4_odt            ( c0_ddr4_odt                  ),
+  .c0_ddr4_bg             ( c0_ddr4_bg                   ),
+  .c0_ddr4_reset_n        ( c0_ddr4_reset_n              ),
+  .c0_ddr4_act_n          ( c0_ddr4_act_n                ),
+  .c0_ddr4_ck_c           ( c0_ddr4_ck_c                 ),
+  .c0_ddr4_ck_t           ( c0_ddr4_ck_t                 ),
+  .c0_ddr4_ui_clk         ( ddr_clock_out                ),
+  .c0_ddr4_ui_clk_sync_rst( ddr_sync_reset               ),
+  .c0_ddr4_aresetn        ( ndmreset_n                   ),
+  .c0_ddr4_s_axi_awid     ( '0                           ),
+  .c0_ddr4_s_axi_awaddr   ( dram_dwidth_axi_awaddr[30:0] ),
+  .c0_ddr4_s_axi_awlen    ( dram_dwidth_axi_awlen        ),
+  .c0_ddr4_s_axi_awsize   ( dram_dwidth_axi_awsize       ),
+  .c0_ddr4_s_axi_awburst  ( dram_dwidth_axi_awburst      ),
+  .c0_ddr4_s_axi_awlock   ( dram_dwidth_axi_awlock       ),
+  .c0_ddr4_s_axi_awcache  ( dram_dwidth_axi_awcache      ),
+  .c0_ddr4_s_axi_awprot   ( dram_dwidth_axi_awprot       ),
+  .c0_ddr4_s_axi_awqos    ( dram_dwidth_axi_awqos        ),
+  .c0_ddr4_s_axi_awvalid  ( dram_dwidth_axi_awvalid      ),
+  .c0_ddr4_s_axi_awready  ( dram_dwidth_axi_awready      ),
+  .c0_ddr4_s_axi_wdata    ( dram_dwidth_axi_wdata        ),
+  .c0_ddr4_s_axi_wstrb    ( dram_dwidth_axi_wstrb        ),
+  .c0_ddr4_s_axi_wlast    ( dram_dwidth_axi_wlast        ),
+  .c0_ddr4_s_axi_wvalid   ( dram_dwidth_axi_wvalid       ),
+  .c0_ddr4_s_axi_wready   ( dram_dwidth_axi_wready       ),
+  .c0_ddr4_s_axi_bready   ( dram_dwidth_axi_bready       ),
+  .c0_ddr4_s_axi_bid      (                              ),
+  .c0_ddr4_s_axi_bresp    ( dram_dwidth_axi_bresp        ),
+  .c0_ddr4_s_axi_bvalid   ( dram_dwidth_axi_bvalid       ),
+  .c0_ddr4_s_axi_arid     ( '0                           ),
+  .c0_ddr4_s_axi_araddr   ( dram_dwidth_axi_araddr[30:0] ),
+  .c0_ddr4_s_axi_arlen    ( dram_dwidth_axi_arlen        ),
+  .c0_ddr4_s_axi_arsize   ( dram_dwidth_axi_arsize       ),
+  .c0_ddr4_s_axi_arburst  ( dram_dwidth_axi_arburst      ),
+  .c0_ddr4_s_axi_arlock   ( dram_dwidth_axi_arlock       ),
+  .c0_ddr4_s_axi_arcache  ( dram_dwidth_axi_arcache      ),
+  .c0_ddr4_s_axi_arprot   ( dram_dwidth_axi_arprot       ),
+  .c0_ddr4_s_axi_arqos    ( dram_dwidth_axi_arqos        ),
+  .c0_ddr4_s_axi_arvalid  ( dram_dwidth_axi_arvalid      ),
+  .c0_ddr4_s_axi_arready  ( dram_dwidth_axi_arready      ),
+  .c0_ddr4_s_axi_rready   ( dram_dwidth_axi_rready       ),
+  .c0_ddr4_s_axi_rlast    ( dram_dwidth_axi_rlast        ),
+  .c0_ddr4_s_axi_rvalid   ( dram_dwidth_axi_rvalid       ),
+  .c0_ddr4_s_axi_rresp    ( dram_dwidth_axi_rresp        ),
+  .c0_ddr4_s_axi_rid      (                              ),
+  .c0_ddr4_s_axi_rdata    ( dram_dwidth_axi_rdata        ),
+  .sys_rst                ( cpu_reset                    )
+);
 
 
-  logic pcie_ref_clk;
-  logic pcie_ref_clk_gt;
+logic pcie_ref_clk;
+logic pcie_ref_clk_gt;
 
-  logic pcie_axi_clk;
-  logic pcie_axi_rstn;
+logic pcie_axi_clk;
+logic pcie_axi_rstn;
 
-  logic         pcie_axi_awready;
-  logic         pcie_axi_wready;
-  logic [3:0]   pcie_axi_bid;
-  logic [1:0]   pcie_axi_bresp;
-  logic         pcie_axi_bvalid;
-  logic         pcie_axi_arready;
-  logic [3:0]   pcie_axi_rid;
-  logic [255:0] pcie_axi_rdata;
-  logic [1:0]   pcie_axi_rresp;
-  logic         pcie_axi_rlast;
-  logic         pcie_axi_rvalid;
-  logic [3:0]   pcie_axi_awid;
-  logic [63:0]  pcie_axi_awaddr;
-  logic [7:0]   pcie_axi_awlen;
-  logic [2:0]   pcie_axi_awsize;
-  logic [1:0]   pcie_axi_awburst;
-  logic [2:0]   pcie_axi_awprot;
-  logic         pcie_axi_awvalid;
-  logic         pcie_axi_awlock;
-  logic [3:0]   pcie_axi_awcache;
-  logic [255:0] pcie_axi_wdata;
-  logic [31:0]  pcie_axi_wstrb;
-  logic         pcie_axi_wlast;
-  logic         pcie_axi_wvalid;
-  logic         pcie_axi_bready;
-  logic [3:0]   pcie_axi_arid;
-  logic [63:0]  pcie_axi_araddr;
-  logic [7:0]   pcie_axi_arlen;
-  logic [2:0]   pcie_axi_arsize;
-  logic [1:0]   pcie_axi_arburst;
-  logic [2:0]   pcie_axi_arprot;
-  logic         pcie_axi_arvalid;
-  logic         pcie_axi_arlock;
-  logic [3:0]   pcie_axi_arcache;
-  logic         pcie_axi_rready;
+logic         pcie_axi_awready;
+logic         pcie_axi_wready;
+logic [3:0]   pcie_axi_bid;
+logic [1:0]   pcie_axi_bresp;
+logic         pcie_axi_bvalid;
+logic         pcie_axi_arready;
+logic [3:0]   pcie_axi_rid;
+logic [255:0] pcie_axi_rdata;
+logic [1:0]   pcie_axi_rresp;
+logic         pcie_axi_rlast;
+logic         pcie_axi_rvalid;
+logic [3:0]   pcie_axi_awid;
+logic [63:0]  pcie_axi_awaddr;
+logic [7:0]   pcie_axi_awlen;
+logic [2:0]   pcie_axi_awsize;
+logic [1:0]   pcie_axi_awburst;
+logic [2:0]   pcie_axi_awprot;
+logic         pcie_axi_awvalid;
+logic         pcie_axi_awlock;
+logic [3:0]   pcie_axi_awcache;
+logic [255:0] pcie_axi_wdata;
+logic [31:0]  pcie_axi_wstrb;
+logic         pcie_axi_wlast;
+logic         pcie_axi_wvalid;
+logic         pcie_axi_bready;
+logic [3:0]   pcie_axi_arid;
+logic [63:0]  pcie_axi_araddr;
+logic [7:0]   pcie_axi_arlen;
+logic [2:0]   pcie_axi_arsize;
+logic [1:0]   pcie_axi_arburst;
+logic [2:0]   pcie_axi_arprot;
+logic         pcie_axi_arvalid;
+logic         pcie_axi_arlock;
+logic [3:0]   pcie_axi_arcache;
+logic         pcie_axi_rready;
 
-  logic [63:0]  pcie_dwidth_axi_awaddr;
-  logic [7:0]   pcie_dwidth_axi_awlen;
-  logic [2:0]   pcie_dwidth_axi_awsize;
-  logic [1:0]   pcie_dwidth_axi_awburst;
-  logic [0:0]   pcie_dwidth_axi_awlock;
-  logic [3:0]   pcie_dwidth_axi_awcache;
-  logic [2:0]   pcie_dwidth_axi_awprot;
-  logic [3:0]   pcie_dwidth_axi_awregion;
-  logic [3:0]   pcie_dwidth_axi_awqos;
-  logic         pcie_dwidth_axi_awvalid;
-  logic         pcie_dwidth_axi_awready;
-  logic [63:0]  pcie_dwidth_axi_wdata;
-  logic [7:0]   pcie_dwidth_axi_wstrb;
-  logic         pcie_dwidth_axi_wlast;
-  logic         pcie_dwidth_axi_wvalid;
-  logic         pcie_dwidth_axi_wready;
-  logic [1:0]   pcie_dwidth_axi_bresp;
-  logic         pcie_dwidth_axi_bvalid;
-  logic         pcie_dwidth_axi_bready;
-  logic [63:0]  pcie_dwidth_axi_araddr;
-  logic [7:0]   pcie_dwidth_axi_arlen;
-  logic [2:0]   pcie_dwidth_axi_arsize;
-  logic [1:0]   pcie_dwidth_axi_arburst;
-  logic [0:0]   pcie_dwidth_axi_arlock;
-  logic [3:0]   pcie_dwidth_axi_arcache;
-  logic [2:0]   pcie_dwidth_axi_arprot;
-  logic [3:0]   pcie_dwidth_axi_arregion;
-  logic [3:0]   pcie_dwidth_axi_arqos;
-  logic         pcie_dwidth_axi_arvalid;
-  logic         pcie_dwidth_axi_arready;
-  logic [63:0]  pcie_dwidth_axi_rdata;
-  logic [1:0]   pcie_dwidth_axi_rresp;
-  logic         pcie_dwidth_axi_rlast;
-  logic         pcie_dwidth_axi_rvalid;
-  logic         pcie_dwidth_axi_rready;
+logic [63:0]  pcie_dwidth_axi_awaddr;
+logic [7:0]   pcie_dwidth_axi_awlen;
+logic [2:0]   pcie_dwidth_axi_awsize;
+logic [1:0]   pcie_dwidth_axi_awburst;
+logic [0:0]   pcie_dwidth_axi_awlock;
+logic [3:0]   pcie_dwidth_axi_awcache;
+logic [2:0]   pcie_dwidth_axi_awprot;
+logic [3:0]   pcie_dwidth_axi_awregion;
+logic [3:0]   pcie_dwidth_axi_awqos;
+logic         pcie_dwidth_axi_awvalid;
+logic         pcie_dwidth_axi_awready;
+logic [63:0]  pcie_dwidth_axi_wdata;
+logic [7:0]   pcie_dwidth_axi_wstrb;
+logic         pcie_dwidth_axi_wlast;
+logic         pcie_dwidth_axi_wvalid;
+logic         pcie_dwidth_axi_wready;
+logic [1:0]   pcie_dwidth_axi_bresp;
+logic         pcie_dwidth_axi_bvalid;
+logic         pcie_dwidth_axi_bready;
+logic [63:0]  pcie_dwidth_axi_araddr;
+logic [7:0]   pcie_dwidth_axi_arlen;
+logic [2:0]   pcie_dwidth_axi_arsize;
+logic [1:0]   pcie_dwidth_axi_arburst;
+logic [0:0]   pcie_dwidth_axi_arlock;
+logic [3:0]   pcie_dwidth_axi_arcache.
+logic [2:0]   pcie_dwidth_axi_arprot.
+logic [3:0]   pcie_dwidth_axi_arregion.
+logic [3:0]   pcie_dwidth_axi_arqos.
+logic         pcie_dwidth_axi_arvalid.
+logic         pcie_dwidth_axi_arready.
+logic [63:0]  pcie_dwidth_axi_rdata.
+logic [1:0]   pcie_dwidth_axi_rresp.
+logic         pcie_dwidth_axi_rlast.
+logic         pcie_dwidth_axi_rvalid.
+logic         pcie_dwidth_axi_rready.
 
-  // PCIe Reset
-  logic sys_rst_n_c;
-  IBUF sys_reset_n_ibuf (.O(sys_rst_n_c), .I(sys_rst_n));
+// PCIe Reset
+logic sys_rst_n_c;
+IBUF sys_reset_n_ibuf (.O(sys_rst_n_c), .I(sys_rst_n));
 
-  IBUFDS_GTE4 #(
-    .REFCLK_HROW_CK_SEL ( 2'b00 )
-  ) IBUFDS_GTE4_inst (
-    .O     ( pcie_ref_clk_gt ),
-    .ODIV2 ( pcie_ref_clk    ),
-    .CEB   ( 1'b0            ),
-    .I     ( sys_clk_p       ),
-    .IB    ( sys_clk_n       )
-  );
+IBUFDS_GTE4 #(
+  .REFCLK_HROW_CK_SEL ( 2'b00 )
+) IBUFDS_GTE4_inst (
+  .O     ( pcie_ref_clk_gt ),
+  .ODIV2 ( pcie_ref_clk    ),
+  .CEB   ( 1'b0            ),
+  .I     ( sys_clk_p       ),
+  .IB    ( sys_clk_n       )
+);
 
-  // 250 MHz AXI
-  xdma_0 i_xdma (
-    .sys_clk                  ( pcie_ref_clk     ),
-    .sys_clk_gt               ( pcie_ref_clk_gt  ),
-    .sys_rst_n                ( sys_rst_n_c      ),
-    .user_lnk_up              (                  ),
+// 250 MHz AXI
+xdma_0 i_xdma (
+  .sys_clk                  ( pcie_ref_clk     ),
+  .sys_clk_gt               ( pcie_ref_clk_gt  ),
+  .sys_rst_n                ( sys_rst_n_c      ),
+  .user_lnk_up              (                  ),
 
-    // Tx
-    .pci_exp_txp              ( pci_exp_txp      ),
-    .pci_exp_txn              ( pci_exp_txn      ),
-    // Rx
-    .pci_exp_rxp              ( pci_exp_rxp      ),
-    .pci_exp_rxn              ( pci_exp_rxn      ),
-    .usr_irq_req              ( 1'b0             ),
-    .usr_irq_ack              (                  ),
-    .msi_enable               (                  ),
-    .msi_vector_width         (                  ),
-    .axi_aclk                 ( pcie_axi_clk     ),
-    .axi_aresetn              ( pcie_axi_rstn    ),
-    .m_axi_awready            ( pcie_axi_awready ),
-    .m_axi_wready             ( pcie_axi_wready  ),
-    .m_axi_bid                ( pcie_axi_bid     ),
-    .m_axi_bresp              ( pcie_axi_bresp   ),
-    .m_axi_bvalid             ( pcie_axi_bvalid  ),
-    .m_axi_arready            ( pcie_axi_arready ),
-    .m_axi_rid                ( pcie_axi_rid     ),
-    .m_axi_rdata              ( pcie_axi_rdata   ),
-    .m_axi_rresp              ( pcie_axi_rresp   ),
-    .m_axi_rlast              ( pcie_axi_rlast   ),
-    .m_axi_rvalid             ( pcie_axi_rvalid  ),
-    .m_axi_awid               ( pcie_axi_awid    ),
-    .m_axi_awaddr             ( pcie_axi_awaddr  ),
-    .m_axi_awlen              ( pcie_axi_awlen   ),
-    .m_axi_awsize             ( pcie_axi_awsize  ),
-    .m_axi_awburst            ( pcie_axi_awburst ),
-    .m_axi_awprot             ( pcie_axi_awprot  ),
-    .m_axi_awvalid            ( pcie_axi_awvalid ),
-    .m_axi_awlock             ( pcie_axi_awlock  ),
-    .m_axi_awcache            ( pcie_axi_awcache ),
-    .m_axi_wdata              ( pcie_axi_wdata   ),
-    .m_axi_wstrb              ( pcie_axi_wstrb   ),
-    .m_axi_wlast              ( pcie_axi_wlast   ),
-    .m_axi_wvalid             ( pcie_axi_wvalid  ),
-    .m_axi_bready             ( pcie_axi_bready  ),
-    .m_axi_arid               ( pcie_axi_arid    ),
-    .m_axi_araddr             ( pcie_axi_araddr  ),
-    .m_axi_arlen              ( pcie_axi_arlen   ),
-    .m_axi_arsize             ( pcie_axi_arsize  ),
-    .m_axi_arburst            ( pcie_axi_arburst ),
-    .m_axi_arprot             ( pcie_axi_arprot  ),
-    .m_axi_arvalid            ( pcie_axi_arvalid ),
-    .m_axi_arlock             ( pcie_axi_arlock  ),
-    .m_axi_arcache            ( pcie_axi_arcache ),
-    .m_axi_rready             ( pcie_axi_rready  ),
+  // Tx
+  .pci_exp_txp              ( pci_exp_txp      ),
+  .pci_exp_txn              ( pci_exp_txn      ),
+  // Rx
+  .pci_exp_rxp              ( pci_exp_rxp      ),
+  .pci_exp_rxn              ( pci_exp_rxn      ),
+  .usr_irq_req              ( 1'b0             ),
+  .usr_irq_ack              (                  ),
+  .msi_enable               (                  ),
+  .msi_vector_width         (                  ),
+  .axi_aclk                 ( pcie_axi_clk     ),
+  .axi_aresetn              ( pcie_axi_rstn    ),
+  .m_axi_awready            ( pcie_axi_awready ),
+  .m_axi_wready             ( pcie_axi_wready  ),
+  .m_axi_bid                ( pcie_axi_bid     ),
+  .m_axi_bresp              ( pcie_axi_bresp   ),
+  .m_axi_bvalid             ( pcie_axi_bvalid  ),
+  .m_axi_arready            ( pcie_axi_arready ),
+  .m_axi_rid                ( pcie_axi_rid     ),
+  .m_axi_rdata              ( pcie_axi_rdata   ),
+  .m_axi_rresp              ( pcie_axi_rresp   ),
+  .m_axi_rlast              ( pcie_axi_rlast   ),
+  .m_axi_rvalid             ( pcie_axi_rvalid  ),
+  .m_axi_awid               ( pcie_axi_awid    ),
+  .m_axi_awaddr             ( pcie_axi_awaddr  ),
+  .m_axi_awlen              ( pcie_axi_awlen   ),
+  .m_axi_awsize             ( pcie_axi_awsize  ),
+  .m_axi_awburst            ( pcie_axi_awburst ),
+  .m_axi_awprot             ( pcie_axi_awprot  ),
+  .m_axi_awvalid            ( pcie_axi_awvalid ),
+  .m_axi_awlock             ( pcie_axi_awlock  ),
+  .m_axi_awcache            ( pcie_axi_awcache ),
+  .m_axi_wdata              ( pcie_axi_wdata   ),
+  .m_axi_wstrb              ( pcie_axi_wstrb   ),
+  .m_axi_wlast              ( pcie_axi_wlast   ),
+  .m_axi_wvalid             ( pcie_axi_wvalid  ),
+  .m_axi_bready             ( pcie_axi_bready  ),
+  .m_axi_arid               ( pcie_axi_arid    ),
+  .m_axi_araddr             ( pcie_axi_araddr  ),
+  .m_axi_arlen              ( pcie_axi_arlen   ),
+  .m_axi_arsize             ( pcie_axi_arsize  ),
+  .m_axi_arburst            ( pcie_axi_arburst ),
+  .m_axi_arprot             ( pcie_axi_arprot  ),
+  .m_axi_arvalid            ( pcie_axi_arvalid ),
+  .m_axi_arlock             ( pcie_axi_arlock  ),
+  .m_axi_arcache            ( pcie_axi_arcache ),
+  .m_axi_rready             ( pcie_axi_rready  ),
 
-    .cfg_mgmt_addr            ( '0               ),
-    .cfg_mgmt_write           ( '0               ),
-    .cfg_mgmt_write_data      ( '0               ),
-    .cfg_mgmt_byte_enable     ( '0               ),
-    .cfg_mgmt_read            ( '0               ),
-    .cfg_mgmt_read_data       (                  ),
-    .cfg_mgmt_read_write_done (                  )
-  );
+  .cfg_mgmt_addr            ( '0               ),
+  .cfg_mgmt_write           ( '0               ),
+  .cfg_mgmt_write_data      ( '0               ),
+  .cfg_mgmt_byte_enable     ( '0               ),
+  .cfg_mgmt_read            ( '0               ),
+  .cfg_mgmt_read_data       (                  ),
+  .cfg_mgmt_read_write_done (                  )
+);
 
-  axi_dwidth_converter_256_64 i_axi_dwidth_converter_256_64 (
-    .s_axi_aclk     ( pcie_axi_clk             ),
-    .s_axi_aresetn  ( pcie_axi_rstn            ),
-    .s_axi_awid     ( pcie_axi_awid            ),
-    .s_axi_awaddr   ( pcie_axi_awaddr          ),
-    .s_axi_awlen    ( pcie_axi_awlen           ),
-    .s_axi_awsize   ( pcie_axi_awsize          ),
-    .s_axi_awburst  ( pcie_axi_awburst         ),
-    .s_axi_awlock   ( pcie_axi_awlock          ),
-    .s_axi_awcache  ( pcie_axi_awcache         ),
-    .s_axi_awprot   ( pcie_axi_awprot          ),
-    .s_axi_awregion ( '0                       ),
-    .s_axi_awqos    ( '0                       ),
-    .s_axi_awvalid  ( pcie_axi_awvalid         ),
-    .s_axi_awready  ( pcie_axi_awready         ),
-    .s_axi_wdata    ( pcie_axi_wdata           ),
-    .s_axi_wstrb    ( pcie_axi_wstrb           ),
-    .s_axi_wlast    ( pcie_axi_wlast           ),
-    .s_axi_wvalid   ( pcie_axi_wvalid          ),
-    .s_axi_wready   ( pcie_axi_wready          ),
-    .s_axi_bid      ( pcie_axi_bid             ),
-    .s_axi_bresp    ( pcie_axi_rresp           ),
-    .s_axi_bvalid   ( pcie_axi_bvalid          ),
-    .s_axi_bready   ( pcie_axi_bready          ),
-    .s_axi_arid     ( pcie_axi_arid            ),
-    .s_axi_araddr   ( pcie_axi_araddr          ),
-    .s_axi_arlen    ( pcie_axi_arlen           ),
-    .s_axi_arsize   ( pcie_axi_arsize          ),
-    .s_axi_arburst  ( pcie_axi_arburst         ),
-    .s_axi_arlock   ( pcie_axi_arlock          ),
-    .s_axi_arcache  ( pcie_axi_arcache         ),
-    .s_axi_arprot   ( pcie_axi_arprot          ),
-    .s_axi_arregion ( '0                       ),
-    .s_axi_arqos    ( '0                       ),
-    .s_axi_arvalid  ( pcie_axi_arvalid         ),
-    .s_axi_arready  ( pcie_axi_arready         ),
-    .s_axi_rid      ( pcie_axi_rid             ),
-    .s_axi_rdata    ( pcie_axi_rdata           ),
-    .s_axi_rresp    ( pcie_axi_bresp           ),
-    .s_axi_rlast    ( pcie_axi_rlast           ),
-    .s_axi_rvalid   ( pcie_axi_rvalid          ),
-    .s_axi_rready   ( pcie_axi_rready          ),
+axi_dwidth_converter_256_64 i_axi_dwidth_converter_256_64 (
+  .s_axi_aclk     ( pcie_axi_clk             ),
+  .s_axi_aresetn  ( pcie_axi_rstn            ),
+  .s_axi_awid     ( pcie_axi_awid            ),
+  .s_axi_awaddr   ( pcie_axi_awaddr          ),
+  .s_axi_awlen    ( pcie_axi_awlen           ),
+  .s_axi_awsize   ( pcie_axi_awsize          ),
+  .s_axi_awburst  ( pcie_axi_awburst         ),
+  .s_axi_awlock   ( pcie_axi_awlock          ),
+  .s_axi_awcache  ( pcie_axi_awcache         ),
+  .s_axi_awprot   ( pcie_axi_awprot          ),
+  .s_axi_awregion ( '0                       ),
+  .s_axi_awqos    ( '0                       ),
+  .s_axi_awvalid  ( pcie_axi_awvalid         ),
+  .s_axi_awready  ( pcie_axi_awready         ),
+  .s_axi_wdata    ( pcie_axi_wdata           ),
+  .s_axi_wstrb    ( pcie_axi_wstrb           ),
+  .s_axi_wlast    ( pcie_axi_wlast           ),
+  .s_axi_wvalid   ( pcie_axi_wvalid          ),
+  .s_axi_wready   ( pcie_axi_wready          ),
+  .s_axi_bid      ( pcie_axi_bid             ),
+  .s_axi_bresp    ( pcie_axi_rresp           ),
+  .s_axi_bvalid   ( pcie_axi_bvalid          ),
+  .s_axi_bready   ( pcie_axi_bready          ),
+  .s_axi_arid     ( pcie_axi_arid            ),
+  .s_axi_araddr   ( pcie_axi_araddr          ),
+  .s_axi_arlen    ( pcie_axi_arlen           ),
+  .s_axi_arsize   ( pcie_axi_arsize          ),
+  .s_axi_arburst  ( pcie_axi_arburst         ),
+  .s_axi_arlock   ( pcie_axi_arlock          ),
+  .s_axi_arcache  ( pcie_axi_arcache         ),
+  .s_axi_arprot   ( pcie_axi_arprot          ),
+  .s_axi_arregion ( '0                       ),
+  .s_axi_arqos    ( '0                       ),
+  .s_axi_arvalid  ( pcie_axi_arvalid         ),
+  .s_axi_arready  ( pcie_axi_arready         ),
+  .s_axi_rid      ( pcie_axi_rid             ),
+  .s_axi_rdata    ( pcie_axi_rdata           ),
+  .s_axi_rresp    ( pcie_axi_bresp           ),
+  .s_axi_rlast    ( pcie_axi_rlast           ),
+  .s_axi_rvalid   ( pcie_axi_rvalid          ),
+  .s_axi_rready   ( pcie_axi_rready          ),
 
-    .m_axi_awaddr   ( pcie_dwidth_axi_awaddr   ),
-    .m_axi_awlen    ( pcie_dwidth_axi_awlen    ),
-    .m_axi_awsize   ( pcie_dwidth_axi_awsize   ),
-    .m_axi_awburst  ( pcie_dwidth_axi_awburst  ),
-    .m_axi_awlock   ( pcie_dwidth_axi_awlock   ),
-    .m_axi_awcache  ( pcie_dwidth_axi_awcache  ),
-    .m_axi_awprot   ( pcie_dwidth_axi_awprot   ),
-    .m_axi_awregion ( pcie_dwidth_axi_awregion ),
-    .m_axi_awqos    ( pcie_dwidth_axi_awqos    ),
-    .m_axi_awvalid  ( pcie_dwidth_axi_awvalid  ),
-    .m_axi_awready  ( pcie_dwidth_axi_awready  ),
-    .m_axi_wdata    ( pcie_dwidth_axi_wdata    ),
-    .m_axi_wstrb    ( pcie_dwidth_axi_wstrb    ),
-    .m_axi_wlast    ( pcie_dwidth_axi_wlast    ),
-    .m_axi_wvalid   ( pcie_dwidth_axi_wvalid   ),
-    .m_axi_wready   ( pcie_dwidth_axi_wready   ),
-    .m_axi_bresp    ( pcie_dwidth_axi_bresp    ),
-    .m_axi_bvalid   ( pcie_dwidth_axi_bvalid   ),
-    .m_axi_bready   ( pcie_dwidth_axi_bready   ),
-    .m_axi_araddr   ( pcie_dwidth_axi_araddr   ),
-    .m_axi_arlen    ( pcie_dwidth_axi_arlen    ),
-    .m_axi_arsize   ( pcie_dwidth_axi_arsize   ),
-    .m_axi_arburst  ( pcie_dwidth_axi_arburst  ),
-    .m_axi_arlock   ( pcie_dwidth_axi_arlock   ),
-    .m_axi_arcache  ( pcie_dwidth_axi_arcache  ),
-    .m_axi_arprot   ( pcie_dwidth_axi_arprot   ),
-    .m_axi_arregion ( pcie_dwidth_axi_arregion ),
-    .m_axi_arqos    ( pcie_dwidth_axi_arqos    ),
-    .m_axi_arvalid  ( pcie_dwidth_axi_arvalid  ),
-    .m_axi_arready  ( pcie_dwidth_axi_arready  ),
-    .m_axi_rdata    ( pcie_dwidth_axi_rdata    ),
-    .m_axi_rresp    ( pcie_dwidth_axi_rresp    ),
-    .m_axi_rlast    ( pcie_dwidth_axi_rlast    ),
-    .m_axi_rvalid   ( pcie_dwidth_axi_rvalid   ),
-    .m_axi_rready   ( pcie_dwidth_axi_rready   )
-  );
+  .m_axi_awaddr   ( pcie_dwidth_axi_awaddr   ),
+  .m_axi_awlen    ( pcie_dwidth_axi_awlen    ),
+  .m_axi_awsize   ( pcie_dwidth_axi_awsize   ),
+  .m_axi_awburst  ( pcie_dwidth_axi_awburst  ),
+  .m_axi_awlock   ( pcie_dwidth_axi_awlock   ),
+  .m_axi_awcache  ( pcie_dwidth_axi_awcache  ),
+  .m_axi_awprot   ( pcie_dwidth_axi_awprot   ),
+  .m_axi_awregion ( pcie_dwidth_axi_awregion ),
+  .m_axi_awqos    ( pcie_dwidth_axi_awqos    ),
+  .m_axi_awvalid  ( pcie_dwidth_axi_awvalid  ),
+  .m_axi_awready  ( pcie_dwidth_axi_awready  ),
+  .m_axi_wdata    ( pcie_dwidth_axi_wdata    ),
+  .m_axi_wstrb    ( pcie_dwidth_axi_wstrb    ),
+  .m_axi_wlast    ( pcie_dwidth_axi_wlast    ),
+  .m_axi_wvalid   ( pcie_dwidth_axi_wvalid   ),
+  .m_axi_wready   ( pcie_dwidth_axi_wready   ),
+  .m_axi_bresp    ( pcie_dwidth_axi_bresp    ),
+  .m_axi_bvalid   ( pcie_dwidth_axi_bvalid   ),
+  .m_axi_bready   ( pcie_dwidth_axi_bready   ),
+  .m_axi_araddr   ( pcie_dwidth_axi_araddr   ),
+  .m_axi_arlen    ( pcie_dwidth_axi_arlen    ),
+  .m_axi_arsize   ( pcie_dwidth_axi_arsize   ),
+  .m_axi_arburst  ( pcie_dwidth_axi_arburst  ),
+  .m_axi_arlock   ( pcie_dwidth_axi_arlock   ),
+  .m_axi_arcache  ( pcie_dwidth_axi_arcache  ),
+  .m_axi_arprot   ( pcie_dwidth_axi_arprot   ),
+  .m_axi_arregion ( pcie_dwidth_axi_arregion ),
+  .m_axi_arqos    ( pcie_dwidth_axi_arqos    ),
+  .m_axi_arvalid  ( pcie_dwidth_axi_arvalid  ),
+  .m_axi_arready  ( pcie_dwidth_axi_arready  ),
+  .m_axi_rdata    ( pcie_dwidth_axi_rdata    ),
+  .m_axi_rresp    ( pcie_dwidth_axi_bresp    ),
+  .m_axi_rlast    ( pcie_dwidth_axi_rlast    ),
+  .m_axi_rvalid   ( pcie_dwidth_axi_rvalid   ),
+  .m_axi_rready   ( pcie_dwidth_axi_rready   )
+);
 
 
 assign slave[1].aw_user = '0;
@@ -1130,11 +1354,126 @@ axi_clock_converter_0 pcie_axi_clock_converter (
   .s_axi_arready  ( pcie_dwidth_axi_arready  ),
   .s_axi_rid      (                          ),
   .s_axi_rdata    ( pcie_dwidth_axi_rdata    ),
-  .s_axi_rresp    ( pcie_dwidth_axi_rresp    ),
+  .s_axi_rresp    ( pcie_dwidth_axi_bresp    ),
   .s_axi_rlast    ( pcie_dwidth_axi_rlast    ),
   .s_axi_rvalid   ( pcie_dwidth_axi_rvalid   ),
   .s_axi_rready   ( pcie_dwidth_axi_rready   )
 );
+`elsif VCK190
+// ---------------
+// BRAM Memory (512 KB at 0x8000_0000)
+// ---------------
+localparam int unsigned BRAM_SIZE_KB = 512;
+localparam int unsigned BRAM_NUM_WORDS = (BRAM_SIZE_KB * 1024) / (AxiDataWidth/8); // 512KB / 8 bytes = 65536 words
+
+// Connect BRAM to crossbar DRAM port (master[ariane_soc::DRAM] = master[8])
+// The crossbar maps DRAMBase + DRAMLength to master port index 8
+logic                         bram_req;
+logic                         bram_we;
+logic [AxiAddrWidth-1:0]      bram_addr;
+logic [AxiDataWidth/8-1:0]    bram_be;
+logic [AxiDataWidth-1:0]      bram_wdata;
+logic [AxiDataWidth-1:0]      bram_rdata;
+
+axi2mem #(
+    .AXI_ID_WIDTH   ( AxiIdWidthSlaves ),
+    .AXI_ADDR_WIDTH ( AxiAddrWidth     ),
+    .AXI_DATA_WIDTH ( AxiDataWidth     ),
+    .AXI_USER_WIDTH ( AxiUserWidth     )
+) i_axi2bram (
+    .clk_i   ( clk        ),
+    .rst_ni  ( rst_n      ),
+    .slave   ( master[ariane_soc::DRAM] ),
+    .req_o   ( bram_req   ),
+    .we_o    ( bram_we    ),
+    .addr_o  ( bram_addr  ),
+    .be_o    ( bram_be    ),
+    .data_o  ( bram_wdata ),
+    .user_o  (            ),
+    .user_i  ( '0         ),
+    .data_i  ( bram_rdata )
+);
+
+// BRAM instance
+(* DONT_TOUCH = "true" *) sram #(
+    .DATA_WIDTH ( AxiDataWidth ),
+    .NUM_WORDS  ( BRAM_NUM_WORDS ),
+    .OUT_REGS   ( 1 ),
+    .INIT_FILE  ( "/home/gadour/Desktop/ariane_versal/tb/boot.hex" )
+) i_bram (
+    .clk_i   ( clk       ),
+    .rst_ni  ( rst_n     ),
+    .req_i   ( bram_req  ),
+    .we_i    ( bram_we   ),
+    .addr_i  ( bram_addr[$clog2(BRAM_NUM_WORDS)-1:0] ),
+    .wdata_i ( bram_wdata ),
+    .be_i    ( bram_be   ),
+    .rdata_o ( bram_rdata )
+);
+
+// ---------------
+// Simple Clock Divider (200 MHz -> 100 MHz)
+// No clock wizard IP needed - avoids IP parameter issues
+// ---------------
+logic clk_200MHz;
+// Must start at a defined value: ~X is X, so an uninitialised divider never
+// produces a clock edge.
+logic clk_div = 1'b0;
+
+// This board path has no MMCM/PLL monitor: the fabric clock comes straight
+// from the differential input buffer plus a /2 divider, so it is always
+// "locked". Without this the reset synchroniser fed by pll_locked never
+// leaves reset and the core never starts.
+assign pll_locked = 1'b1;
+
+`ifdef VCK190_SIM
+// XSIM does not drive the IBUFDS primitive without glbl/GSR setup, so the
+// fabric clock would stay X. In simulation take the board clock directly.
+assign clk_200MHz = sys_clk_p;
+`else
+IBUFDS ibufds_sysclk (
+  .I  (sys_clk_p),
+  .IB (sys_clk_n),
+  .O  (clk_200MHz)
+);
+`endif
+
+// Divide by 2: 200 MHz -> 100 MHz
+always_ff @(posedge clk_200MHz) begin
+  clk_div <= ~clk_div;
+end
+
+assign clk = clk_div;
+
+// For eth_clk and phy_tx_clk (125 MHz), we'd need a clock wizard
+// For now, use the same 100 MHz clock (will need proper clock wizard later)
+assign eth_clk    = clk;
+assign phy_tx_clk = clk;
+
+// ---------------
+// Reset Generation
+// ---------------
+// Synchronize reset to clk domain
+logic [2:0] rst_sync;
+always_ff @(posedge clk or negedge cpu_resetn) begin
+  if (!cpu_resetn)
+    rst_sync <= 3'b000;
+  else
+    rst_sync <= {rst_sync[1:0], 1'b1};
+end
+
+assign rst_n = rst_sync[2] & ~ndmreset;
+assign rst   = ~rst_n;
+// ---------------
+// Minimal CIPS (PMC only) - required for Versal bitstream generation.
+// Excluded from simulation: it is an unconnected placeholder instance and
+// drags in the encrypted pspmc model (PS9), which needs glbl.
+// ---------------
+`ifndef VCK190_SIM
+min_cips_wrapper i_cips (
+);
+`endif
+
 `endif
 
 endmodule

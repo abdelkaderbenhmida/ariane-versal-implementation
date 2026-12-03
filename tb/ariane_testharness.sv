@@ -13,6 +13,8 @@
 // Description: Test-harness for Ariane
 //              Instantiates an AXI-Bus and memories
 
+import ariane_axi::*;
+
 module ariane_testharness #(
     parameter int unsigned AXI_ID_WIDTH      = 4,
     parameter int unsigned AXI_USER_WIDTH    = 1,
@@ -224,15 +226,17 @@ module ariane_testharness #(
         .AXI_DATA_WIDTH ( AXI_DATA_WIDTH      ),
         .AXI_USER_WIDTH ( AXI_USER_WIDTH      )
     ) i_axi2rom (
-        .clk_i  ( clk_i                   ),
-        .rst_ni ( ndmreset_n              ),
-        .slave  ( master[ariane_soc::ROM] ),
-        .req_o  ( rom_req                 ),
-        .we_o   (                         ),
-        .addr_o ( rom_addr                ),
-        .be_o   (                         ),
-        .data_o (                         ),
-        .data_i ( rom_rdata               )
+        .clk_i      ( clk_i                   ),
+        .rst_ni     ( ndmreset_n              ),
+        .slave      ( master[ariane_soc::ROM] ),
+        .req_o      ( rom_req                 ),
+        .we_o       (                         ),
+        .addr_o     ( rom_addr                ),
+        .be_o       (                         ),
+        .user_o     (                         ),
+        .user_i     ( '0                      ),
+        .data_o     (                         ),
+        .data_i     ( rom_rdata               )
     );
 
     bootrom i_bootrom (
@@ -260,73 +264,57 @@ module ariane_testharness #(
     logic [AXI_DATA_WIDTH-1:0]    wdata;
     logic [AXI_DATA_WIDTH-1:0]    rdata;
 
-    axi_pkg::aw_chan_t aw_chan_i;
-    axi_pkg::w_chan_t  w_chan_i;
-    axi_pkg::b_chan_t  b_chan_o;
-    axi_pkg::ar_chan_t ar_chan_i;
-    axi_pkg::r_chan_t  r_chan_o;
-    axi_pkg::aw_chan_t aw_chan_o;
-    axi_pkg::w_chan_t  w_chan_o;
-    axi_pkg::b_chan_t  b_chan_i;
-    axi_pkg::ar_chan_t ar_chan_o;
-    axi_pkg::r_chan_t  r_chan_i;
+    // Direct connection without axi_delayer
+    assign dram.aw_valid   = master[ariane_soc::DRAM].aw_valid;
+    assign dram.aw_id      = master[ariane_soc::DRAM].aw_id;
+    assign dram.aw_addr    = master[ariane_soc::DRAM].aw_addr;
+    assign dram.aw_len     = master[ariane_soc::DRAM].aw_len;
+    assign dram.aw_size    = master[ariane_soc::DRAM].aw_size;
+    assign dram.aw_burst   = master[ariane_soc::DRAM].aw_burst;
+    assign dram.aw_lock    = master[ariane_soc::DRAM].aw_lock;
+    assign dram.aw_cache   = master[ariane_soc::DRAM].aw_cache;
+    assign dram.aw_prot    = master[ariane_soc::DRAM].aw_prot;
+    assign dram.aw_qos     = master[ariane_soc::DRAM].aw_qos;
+    assign dram.aw_region  = master[ariane_soc::DRAM].aw_region;
+    assign dram.aw_user    = master[ariane_soc::DRAM].aw_user;
+    assign dram.aw_atop    = '0;
+    assign master[ariane_soc::DRAM].aw_ready = dram.aw_ready;
 
-    axi_delayer #(
-        .aw_t              ( axi_pkg::aw_chan_t ),
-        .w_t               ( axi_pkg::w_chan_t  ),
-        .b_t               ( axi_pkg::b_chan_t  ),
-        .ar_t              ( axi_pkg::ar_chan_t ),
-        .r_t               ( axi_pkg::r_chan_t  ),
-        .StallRandomOutput ( StallRandomOutput  ),
-        .StallRandomInput  ( StallRandomInput   ),
-        .FixedDelayInput   ( 0                  ),
-        .FixedDelayOutput  ( 0                  )
-    ) i_axi_delayer (
-        .clk_i      ( clk_i                             ),
-        .rst_ni     ( ndmreset_n                        ),
-        .aw_valid_i ( master[ariane_soc::DRAM].aw_valid ),
-        .aw_chan_i  ( aw_chan_i                         ),
-        .aw_ready_o ( master[ariane_soc::DRAM].aw_ready ),
-        .w_valid_i  ( master[ariane_soc::DRAM].w_valid  ),
-        .w_chan_i   ( w_chan_i                          ),
-        .w_ready_o  ( master[ariane_soc::DRAM].w_ready  ),
-        .b_valid_o  ( master[ariane_soc::DRAM].b_valid  ),
-        .b_chan_o   ( b_chan_o                          ),
-        .b_ready_i  ( master[ariane_soc::DRAM].b_ready  ),
-        .ar_valid_i ( master[ariane_soc::DRAM].ar_valid ),
-        .ar_chan_i  ( ar_chan_i                         ),
-        .ar_ready_o ( master[ariane_soc::DRAM].ar_ready ),
-        .r_valid_o  ( master[ariane_soc::DRAM].r_valid  ),
-        .r_chan_o   ( r_chan_o                          ),
-        .r_ready_i  ( master[ariane_soc::DRAM].r_ready  ),
-        .aw_valid_o ( dram.aw_valid                     ),
-        .aw_chan_o  ( aw_chan_o                         ),
-        .aw_ready_i ( dram.aw_ready                     ),
-        .w_valid_o  ( dram.w_valid                      ),
-        .w_chan_o   ( w_chan_o                          ),
-        .w_ready_i  ( dram.w_ready                      ),
-        .b_valid_i  ( dram.b_valid                      ),
-        .b_chan_i   ( b_chan_i                          ),
-        .b_ready_o  ( dram.b_ready                      ),
-        .ar_valid_o ( dram.ar_valid                     ),
-        .ar_chan_o  ( ar_chan_o                         ),
-        .ar_ready_i ( dram.ar_ready                     ),
-        .r_valid_i  ( dram.r_valid                      ),
-        .r_chan_i   ( r_chan_i                          ),
-        .r_ready_o  ( dram.r_ready                      )
-    );
+    assign dram.w_valid    = master[ariane_soc::DRAM].w_valid;
+    assign dram.w_data     = master[ariane_soc::DRAM].w_data;
+    assign dram.w_strb     = master[ariane_soc::DRAM].w_strb;
+    assign dram.w_last     = master[ariane_soc::DRAM].w_last;
+    assign dram.w_user     = master[ariane_soc::DRAM].w_user;
+    assign master[ariane_soc::DRAM].w_ready = dram.w_ready;
 
-    assign aw_chan_i.atop = '0;
-    assign aw_chan_i.id = master[ariane_soc::DRAM].aw_id;
-    assign aw_chan_i.addr = master[ariane_soc::DRAM].aw_addr;
-    assign aw_chan_i.len = master[ariane_soc::DRAM].aw_len;
-    assign aw_chan_i.size = master[ariane_soc::DRAM].aw_size;
-    assign aw_chan_i.burst = master[ariane_soc::DRAM].aw_burst;
-    assign aw_chan_i.lock = master[ariane_soc::DRAM].aw_lock;
-    assign aw_chan_i.cache = master[ariane_soc::DRAM].aw_cache;
-    assign aw_chan_i.prot = master[ariane_soc::DRAM].aw_prot;
-    assign aw_chan_i.qos = master[ariane_soc::DRAM].aw_qos;
-    assign aw_chan_i.region = master[ariane_soc::DRAM].aw_region;
+    assign dram.b_ready    = master[ariane_soc::DRAM].b_ready;
+    assign master[ariane_soc::DRAM].b_valid  = dram.b_valid;
+    assign master[ariane_soc::DRAM].b_id     = dram.b_id;
+    assign master[ariane_soc::DRAM].b_resp   = dram.b_resp;
+    assign master[ariane_soc::DRAM].b_user   = dram.b_user;
+
+    assign dram.ar_valid   = master[ariane_soc::DRAM].ar_valid;
+    assign dram.ar_id      = master[ariane_soc::DRAM].ar_id;
+    assign dram.ar_addr    = master[ariane_soc::DRAM].ar_addr;
+    assign dram.ar_len     = master[ariane_soc::DRAM].ar_len;
+    assign dram.ar_size    = master[ariane_soc::DRAM].ar_size;
+    assign dram.ar_burst   = master[ariane_soc::DRAM].ar_burst;
+    assign dram.ar_lock    = master[ariane_soc::DRAM].ar_lock;
+    assign dram.ar_cache   = master[ariane_soc::DRAM].ar_cache;
+    assign dram.ar_prot    = master[ariane_soc::DRAM].ar_prot;
+    assign dram.ar_qos     = master[ariane_soc::DRAM].ar_qos;
+    assign dram.ar_region  = master[ariane_soc::DRAM].ar_region;
+    assign dram.ar_user    = master[ariane_soc::DRAM].ar_user;
+    assign dram.ar_atop    = '0;
+    assign master[ariane_soc::DRAM].ar_ready = dram.ar_ready;
+
+    assign dram.r_ready    = master[ariane_soc::DRAM].r_ready;
+    assign master[ariane_soc::DRAM].r_valid  = dram.r_valid;
+    assign master[ariane_soc::DRAM].r_id     = dram.r_id;
+    assign master[ariane_soc::DRAM].r_data   = dram.r_data;
+    assign master[ariane_soc::DRAM].r_resp   = dram.r_resp;
+    assign master[ariane_soc::DRAM].r_last   = dram.r_last;
+    assign master[ariane_soc::DRAM].r_user   = dram.r_user;
 
     assign ar_chan_i.id = master[ariane_soc::DRAM].ar_id;
     assign ar_chan_i.addr = master[ariane_soc::DRAM].ar_addr;
@@ -398,15 +386,17 @@ module ariane_testharness #(
         .AXI_DATA_WIDTH ( AXI_DATA_WIDTH      ),
         .AXI_USER_WIDTH ( AXI_USER_WIDTH      )
     ) i_axi2mem (
-        .clk_i  ( clk_i      ),
-        .rst_ni ( ndmreset_n ),
-        .slave  ( dram       ),
-        .req_o  ( req        ),
-        .we_o   ( we         ),
-        .addr_o ( addr       ),
-        .be_o   ( be         ),
-        .data_o ( wdata      ),
-        .data_i ( rdata      )
+        .clk_i      ( clk_i      ),
+        .rst_ni     ( ndmreset_n ),
+        .slave      ( dram       ),
+        .req_o      ( req        ),
+        .we_o       ( we         ),
+        .addr_o     ( addr       ),
+        .be_o       ( be         ),
+        .user_o     (            ),
+        .user_i     ( '0         ),
+        .data_o     ( wdata      ),
+        .data_i     ( rdata      )
     );
 
     sram #(
@@ -426,7 +416,7 @@ module ariane_testharness #(
     // ---------------
     // AXI Xbar
     // ---------------
-    axi_node_intf_wrap #(
+    axi_node_wrap_with_slices #(
         .NB_SLAVE           ( NB_SLAVE                   ),
         .NB_MASTER          ( ariane_soc::NB_PERIPHERALS ),
         .AXI_ADDR_WIDTH     ( AXI_ADDRESS_WIDTH          ),

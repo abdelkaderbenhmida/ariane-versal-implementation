@@ -16,6 +16,8 @@
  *
  */
 
+import ariane_axi::*;
+
 module dm_sba (
     input  logic          clk_i,       // Clock
     input  logic          rst_ni,

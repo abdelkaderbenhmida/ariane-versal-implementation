@@ -85,8 +85,9 @@ module dm_csrs #(
     logic        resp_queue_pop;
     logic [31:0] resp_queue_data;
 
-    localparam dm::dm_csr_t DataEnd = dm::dm_csr_t'((dm::Data0 + {4'b0, dm::DataCount}));
-    localparam dm::dm_csr_t ProgBufEnd = dm::dm_csr_t'((dm::ProgBuf0 + {4'b0, dm::ProgBufSize}));
+    // NOTE: XSIM cannot constant-fold these enum casts; use plain ints.
+    localparam int unsigned DataEnd    = int'(dm::Data0)    + int'(dm::DataCount);
+    localparam int unsigned ProgBufEnd = int'(dm::ProgBuf0) + int'(dm::ProgBufSize);
 
     logic [31:0] haltsum0, haltsum1, haltsum2, haltsum3;
     logic [NrHarts/2**5 :0][31:0] halted_reshaped0;
@@ -491,6 +492,7 @@ module dm_csrs #(
         .empty_o          ( resp_queue_empty     ),
         .alm_full_o       (                      ),
         .alm_empty_o      (                      ),
+        .usage_o          (                      ),
         .data_i           ( resp_queue_data      ),
         .push_i           ( resp_queue_push      ),
         .data_o           ( dmi_resp_o.data      ),

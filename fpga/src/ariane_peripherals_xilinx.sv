@@ -9,13 +9,13 @@
 // specific language governing permissions and limitations under the License.
 
 // Xilinx Peripehrals
-`default_nettype none
 
 module ariane_peripherals #(
     parameter int AxiAddrWidth = -1,
     parameter int AxiDataWidth = -1,
     parameter int AxiIdWidth   = -1,
     parameter int AxiUserWidth = 1,
+    parameter int LED_WIDTH    = 8,
     parameter bit InclUART     = 1,
     parameter bit InclSPI      = 0,
     parameter bit InclEthernet = 0,
@@ -51,7 +51,7 @@ module ariane_peripherals #(
     output logic       spi_mosi        ,
     input  logic       spi_miso        ,
     output logic       spi_ss          ,
-    output logic [7:0] leds_o          ,
+    output logic [LED_WIDTH-1:0] leds_o          ,
     input  logic [7:0] dip_switches_i
 );
 
@@ -73,6 +73,11 @@ module ariane_peripherals #(
     logic [31:0]  plic_prdata;
     logic         plic_pready;
     logic         plic_pslverr;
+
+    // axi2apb drives plain logic, AXI_BUS carries axi_pkg::resp_t
+    logic [1:0]   plic_axi_bresp, plic_axi_rresp;
+    assign plic.b_resp = axi_pkg::resp_t'(plic_axi_bresp);
+    assign plic.r_resp = axi_pkg::resp_t'(plic_axi_rresp);
 
     axi2apb_64_32 #(
         .AXI4_ADDRESS_WIDTH ( AxiAddrWidth  ),
@@ -106,7 +111,7 @@ module ariane_peripherals #(
         .WVALID_i  ( plic.w_valid   ),
         .WREADY_o  ( plic.w_ready   ),
         .BID_o     ( plic.b_id      ),
-        .BRESP_o   ( plic.b_resp    ),
+        .BRESP_o   ( plic_axi_bresp ),
         .BVALID_o  ( plic.b_valid   ),
         .BUSER_o   ( plic.b_user    ),
         .BREADY_i  ( plic.b_ready   ),
@@ -125,7 +130,7 @@ module ariane_peripherals #(
         .ARREADY_o ( plic.ar_ready  ),
         .RID_o     ( plic.r_id      ),
         .RDATA_o   ( plic.r_data    ),
-        .RRESP_o   ( plic.r_resp    ),
+        .RRESP_o   ( plic_axi_rresp ),
         .RLAST_o   ( plic.r_last    ),
         .RUSER_o   ( plic.r_user    ),
         .RVALID_o  ( plic.r_valid   ),
@@ -179,6 +184,11 @@ module ariane_peripherals #(
     logic         uart_pready;
     logic         uart_pslverr;
 
+    // axi2apb drives plain logic, AXI_BUS carries axi_pkg::resp_t
+    logic [1:0]   uart_axi_bresp, uart_axi_rresp;
+    assign uart.b_resp = axi_pkg::resp_t'(uart_axi_bresp);
+    assign uart.r_resp = axi_pkg::resp_t'(uart_axi_rresp);
+
     axi2apb_64_32 #(
         .AXI4_ADDRESS_WIDTH ( AxiAddrWidth ),
         .AXI4_RDATA_WIDTH   ( AxiDataWidth ),
@@ -211,7 +221,7 @@ module ariane_peripherals #(
         .WVALID_i  ( uart.w_valid   ),
         .WREADY_o  ( uart.w_ready   ),
         .BID_o     ( uart.b_id      ),
-        .BRESP_o   ( uart.b_resp    ),
+        .BRESP_o   ( uart_axi_bresp ),
         .BVALID_o  ( uart.b_valid   ),
         .BUSER_o   ( uart.b_user    ),
         .BREADY_i  ( uart.b_ready   ),
@@ -230,7 +240,7 @@ module ariane_peripherals #(
         .ARREADY_o ( uart.ar_ready  ),
         .RID_o     ( uart.r_id      ),
         .RDATA_o   ( uart.r_data    ),
-        .RRESP_o   ( uart.r_resp    ),
+        .RRESP_o   ( uart_axi_rresp ),
         .RLAST_o   ( uart.r_last    ),
         .RUSER_o   ( uart.r_user    ),
         .RVALID_o  ( uart.r_valid   ),
@@ -331,7 +341,14 @@ module ariane_peripherals #(
         logic        s_axi_spi_rvalid;
         logic        s_axi_spi_rready;
 
-        xlnx_axi_dwidth_converter i_xlnx_axi_dwidth_converter_spi (
+        axi_dwidth_converter #(
+    .SI_ID_WIDTH     ( 5 ),
+    .SI_ADDR_WIDTH   ( 32 ),
+    .SI_DATA_WIDTH   ( 64 ),
+    .MI_ID_WIDTH     ( 5 ),
+    .MI_ADDR_WIDTH   ( 32 ),
+    .MI_DATA_WIDTH   ( 32 )
+) i_axi_dwidth_converter_spi (
             .s_axi_aclk     ( clk_i              ),
             .s_axi_aresetn  ( rst_ni             ),
 
@@ -473,11 +490,11 @@ module ariane_peripherals #(
 
         assign spi.b_valid = spi.aw_valid;
         assign spi.b_id = spi.aw_id;
-        assign spi.b_resp = axi_pkg::RESP_SLVERR;
+        assign spi.b_resp = axi_pkg::SLVERR;
         assign spi.b_user = '0;
 
         assign spi.r_valid = spi.ar_valid;
-        assign spi.r_resp = axi_pkg::RESP_SLVERR;
+        assign spi.r_resp = axi_pkg::SLVERR;
         assign spi.r_data = 'hdeadbeef;
         assign spi.r_last = 1'b1;
     end
@@ -565,11 +582,11 @@ framing_top eth_rgmii
 
         assign ethernet.b_valid = ethernet.aw_valid;
         assign ethernet.b_id = ethernet.aw_id;
-        assign ethernet.b_resp = axi_pkg::RESP_SLVERR;
+        assign ethernet.b_resp = axi_pkg::SLVERR;
         assign ethernet.b_user = '0;
 
         assign ethernet.r_valid = ethernet.ar_valid;
-        assign ethernet.r_resp = axi_pkg::RESP_SLVERR;
+        assign ethernet.r_resp = axi_pkg::SLVERR;
         assign ethernet.r_data = 'hdeadbeef;
         assign ethernet.r_last = 1'b1;
     end
@@ -609,7 +626,14 @@ framing_top eth_rgmii
         logic        s_axi_gpio_rready;
        
         // system-bus is 64-bit, convert down to 32 bit
-        xlnx_axi_dwidth_converter i_xlnx_axi_dwidth_converter_gpio (
+        axi_dwidth_converter #(
+    .SI_ID_WIDTH     ( 5 ),
+    .SI_ADDR_WIDTH   ( 32 ),
+    .SI_DATA_WIDTH   ( 64 ),
+    .MI_ID_WIDTH     ( 5 ),
+    .MI_ADDR_WIDTH   ( 32 ),
+    .MI_DATA_WIDTH   ( 32 )
+) i_axi_dwidth_converter_gpio (
             .s_axi_aclk     ( clk_i              ),
             .s_axi_aresetn  ( rst_ni             ),
             .s_axi_awid     ( gpio.aw_id         ),
@@ -689,7 +713,7 @@ framing_top eth_rgmii
             .m_axi_rready   ( s_axi_gpio_rready  )
         );
 
-        xlnx_axi_gpio i_xlnx_axi_gpio (
+        axi_gpio i_xlnx_axi_gpio (
             .s_axi_aclk    ( clk_i                  ),
             .s_axi_aresetn ( rst_ni                 ),
             .s_axi_awaddr  ( s_axi_gpio_awaddr[8:0] ),
@@ -707,16 +731,18 @@ framing_top eth_rgmii
             .s_axi_arready ( s_axi_gpio_arready     ),
             .s_axi_rdata   ( s_axi_gpio_rdata       ),
             .s_axi_rresp   ( s_axi_gpio_rresp       ),
+            .s_axi_rlast   ( s_axi_gpio_rlast       ),
             .s_axi_rvalid  ( s_axi_gpio_rvalid      ),
             .s_axi_rready  ( s_axi_gpio_rready      ),
             .gpio_io_i     ( '0                     ),
             .gpio_io_o     ( leds_o                 ),
             .gpio_io_t     (                        ),
-            .gpio2_io_i    ( dip_switches_i         )
+            .gpio2_io_i    ( dip_switches_i         ),
+            .gpio2_io_o    (                        ),
+            .gpio2_io_t    (                        )
         );
 
-        assign s_axi_gpio_rlast = 1'b1;
-        assign s_axi_gpio_wlast = 1'b1;
+        // rlast is driven by axi_gpio, wlast by the width converter
     end
 endmodule
 

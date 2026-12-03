@@ -395,6 +395,7 @@ module lsu_bypass (
     );
 
     lsu_ctrl_t [1:0] mem_n, mem_q;
+    localparam lsu_ctrl_t LSU_ZERO = '0;
     logic read_pointer_n, read_pointer_q;
     logic write_pointer_n, write_pointer_q;
     logic [1:0] status_cnt_n, status_cnt_q;
@@ -435,13 +436,13 @@ module lsu_bypass (
         end
 
         if (pop_st_i && pop_ld_i)
-            mem_n = '{default: 0};
+            mem_n = LSU_ZERO;
 
         if (flush_i) begin
             status_cnt = '0;
             write_pointer = '0;
             read_pointer = '0;
-            mem_n = '{default: 0};
+            mem_n = LSU_ZERO;
         end
         // default assignments
         read_pointer_n  = read_pointer;
@@ -461,7 +462,7 @@ module lsu_bypass (
     // registers
     always_ff @(posedge clk_i or negedge rst_ni) begin
         if (~rst_ni) begin
-            mem_q           <= '{default: 0};
+            mem_q           <= '{default: LSU_ZERO};
             status_cnt_q    <= '0;
             write_pointer_q <= '0;
             read_pointer_q  <= '0;

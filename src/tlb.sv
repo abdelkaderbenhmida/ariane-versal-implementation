@@ -59,9 +59,9 @@ module tlb #(
         vpn2 = lu_vaddr_i[38:30];
 
         // default assignment
-        lu_hit       = '{default: 0};
+        lu_hit       = '0;
         lu_hit_o     = 1'b0;
-        lu_content_o = '{default: 0};
+        lu_content_o = '0;
         lu_is_1G_o   = 1'b0;
         lu_is_2M_o   = 1'b0;
 
@@ -204,9 +204,9 @@ module tlb #(
     // sequential process
     always_ff @(posedge clk_i or negedge rst_ni) begin
         if(~rst_ni) begin
-            tags_q      <= '{default: 0};
-            content_q   <= '{default: 0};
-            plru_tree_q <= '{default: 0};
+            tags_q      <= '0;
+            content_q   <= '0;
+            plru_tree_q <= '0;
         end else begin
             tags_q      <= tags_n;
             content_q   <= content_n;

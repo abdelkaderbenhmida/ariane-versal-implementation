@@ -495,6 +495,7 @@ module frontend #(
         .empty_o     ( fifo_empty            ),
         .alm_full_o  (                       ),
         .alm_empty_o (                       ),
+        .usage_o     (                       ),
         .data_i      ( {icache_vaddr_q, icache_data_q, bp_sbe, taken[INSTR_PER_FETCH:1], icache_ex_valid_q} ),
         .push_i      ( fifo_valid            ),
         .data_o      ( fetch_entry_o         ),

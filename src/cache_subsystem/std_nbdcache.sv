@@ -13,6 +13,7 @@
 // Description: Nonblocking private L1 dcache
 
 import ariane_pkg::*;
+import ariane_axi::*;
 import std_cache_pkg::*;
 
 module std_nbdcache #(

@@ -14,6 +14,7 @@
 // Instruction Cache
 // ------------------------------
 import ariane_pkg::*;
+import ariane_axi::*;
 import std_cache_pkg::*;
 
 module std_icache (
@@ -145,7 +146,7 @@ module std_icache (
     assign axi_req_o.aw.region = '0;
     assign axi_req_o.aw.len    = '0;
     assign axi_req_o.aw.size   = 3'b000;
-    assign axi_req_o.aw.burst  = 2'b00;
+    assign axi_req_o.aw.burst  = axi_pkg::FIXED;
     assign axi_req_o.aw.lock   = '0;
     assign axi_req_o.aw.cache  = '0;
     assign axi_req_o.aw.qos    = '0;
@@ -162,7 +163,7 @@ module std_icache (
     assign axi_req_o.ar.region = '0;
     assign axi_req_o.ar.len    = (2**NR_AXI_REFILLS) - 1;
     assign axi_req_o.ar.size   = 3'b011;
-    assign axi_req_o.ar.burst  = 2'b01;
+    assign axi_req_o.ar.burst  = axi_pkg::INCR;
     assign axi_req_o.ar.lock   = '0;
     assign axi_req_o.ar.cache  = '0;
     assign axi_req_o.ar.qos    = '0;

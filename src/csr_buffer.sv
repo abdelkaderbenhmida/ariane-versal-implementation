@@ -65,7 +65,7 @@ module csr_buffer (
     // sequential process
     always_ff @(posedge clk_i or negedge rst_ni) begin
         if(~rst_ni) begin
-            csr_reg_q <= '{default: 0};
+            csr_reg_q <= '0;
         end else begin
             csr_reg_q <= csr_reg_n;
         end

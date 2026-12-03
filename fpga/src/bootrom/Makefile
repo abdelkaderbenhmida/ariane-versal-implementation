@@ -3,7 +3,7 @@ CC = ${CROSSCOMPILE}gcc
 PYTHON=python
 
 CFLAGS = -Os -ggdb -march=rv64imac -mabi=lp64 -Wall -mcmodel=medany -mexplicit-relocs
-CCASFLAGS = -mcmodel=medany -mexplicit-relocs
+CCASFLAGS = -mcmodel=medany -mexplicit-relocs -march=rv64imac_zicsr
 LDFLAGS = -nostdlib -nodefaultlibs -nostartfiles
 
 INCLUDES = -I./ -I./src

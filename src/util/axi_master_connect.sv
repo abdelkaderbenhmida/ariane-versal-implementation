@@ -11,6 +11,8 @@
 // Description: Connects SV AXI interface to structs used by Ariane
 // Author: Florian Zaruba <zarubaf@iis.ee.ethz.ch>
 
+import ariane_axi::*;
+
 module axi_master_connect (
     input  ariane_axi::req_t    axi_req_i,
     output ariane_axi::resp_t   axi_resp_o,

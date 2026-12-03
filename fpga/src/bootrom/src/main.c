@@ -5,24 +5,8 @@
 
 int main()
 {
-    init_uart();
-    print_uart("Hello World!\r\n");
-
-    int res = gpt_find_boot_partition((uint8_t *)0x80000000UL, 2 * 16384);
-
-    if (res == 0)
-    {
-        // jump to the address
-        __asm__ volatile(
-            "li s0, 0x80000000;"
-            "la a1, _dtb;"
-            "jr s0");
-    }
-
-    while (1)
-    {
-        // do nothing
-    }
+    // Minimal bootrom: just return, startup.S will jump to DRAM_BASE (0x8000_0000)
+    return 0;
 }
 
 void handle_trap(void)

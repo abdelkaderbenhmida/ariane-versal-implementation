@@ -13,7 +13,6 @@
 //
 // This file defines the interfaces we support.
 
-import axi_pkg::*;
 
 
 /// An AXI4 interface.
@@ -36,12 +35,12 @@ interface AXI_BUS #(
   addr_t      aw_addr;
   logic [7:0] aw_len;
   logic [2:0] aw_size;
-  burst_t     aw_burst;
+  axi_pkg::burst_t     aw_burst;
   logic       aw_lock;
-  cache_t     aw_cache;
-  prot_t      aw_prot;
-  qos_t       aw_qos;
-  region_t    aw_region;
+  axi_pkg::cache_t     aw_cache;
+  axi_pkg::prot_t      aw_prot;
+  axi_pkg::qos_t       aw_qos;
+  axi_pkg::region_t    aw_region;
   user_t      aw_user;
   logic       aw_valid;
   logic       aw_ready;
@@ -54,7 +53,7 @@ interface AXI_BUS #(
   logic       w_ready;
 
   id_t        b_id;
-  resp_t      b_resp;
+  axi_pkg::resp_t      b_resp;
   user_t      b_user;
   logic       b_valid;
   logic       b_ready;
@@ -63,19 +62,19 @@ interface AXI_BUS #(
   addr_t      ar_addr;
   logic [7:0] ar_len;
   logic [2:0] ar_size;
-  burst_t     ar_burst;
+  axi_pkg::burst_t     ar_burst;
   logic       ar_lock;
-  cache_t     ar_cache;
-  prot_t      ar_prot;
-  qos_t       ar_qos;
-  region_t    ar_region;
+  axi_pkg::cache_t     ar_cache;
+  axi_pkg::prot_t      ar_prot;
+  axi_pkg::qos_t       ar_qos;
+  axi_pkg::region_t    ar_region;
   user_t      ar_user;
   logic       ar_valid;
   logic       ar_ready;
 
   id_t        r_id;
   data_t      r_data;
-  resp_t      r_resp;
+  axi_pkg::resp_t      r_resp;
   logic       r_last;
   user_t      r_user;
   logic       r_valid;
@@ -221,7 +220,7 @@ interface AXI_LITE #(
   logic  w_valid;
   logic  w_ready;
 
-  resp_t b_resp;
+  axi_pkg::resp_t b_resp;
   logic  b_valid;
   logic  b_ready;
 
@@ -230,7 +229,7 @@ interface AXI_LITE #(
   logic  ar_ready;
 
   data_t r_data;
-  resp_t r_resp;
+  axi_pkg::resp_t r_resp;
   logic  r_valid;
   logic  r_ready;
 

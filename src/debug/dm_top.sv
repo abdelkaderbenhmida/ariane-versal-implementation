@@ -17,6 +17,8 @@
  *              SW infrastructure re-use. As of version 0.13
  */
 
+import ariane_axi::*;
+
 module dm_top #(
     parameter int NrHarts      = -1,
     parameter int AxiIdWidth   = -1,
@@ -223,6 +225,8 @@ module dm_top #(
         .we_o       ( we       ),
         .addr_o     ( addr     ),
         .be_o       ( be       ),
+        .user_o     (          ),
+        .user_i     ( '0       ),
         .data_o     ( wdata    ),
         .data_i     ( rdata    )
     );

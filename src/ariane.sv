@@ -13,6 +13,7 @@
 // Description: Ariane Top-level module
 
 import ariane_pkg::*;
+import ariane_axi::*;
 //pragma translate_off
 `ifndef VERILATOR
 import instruction_tracer_pkg::*;
@@ -663,6 +664,7 @@ module ariane #(
   // -------------------
   //pragma translate_off
 `ifndef VERILATOR
+`ifndef XSIM
   instruction_tracer_if tracer_if (clk_i);
   // assign instruction tracer interface
   // control signals
@@ -699,6 +701,8 @@ module ariane #(
   // assign current privilege level
   assign tracer_if.priv_lvl          = priv_lvl;
   assign tracer_if.debug_mode        = debug_mode;
+  // XSIM cannot elaborate nested programs; the tracer program below is still
+  // compiled because it lives outside the XSIM guard region.
   instr_tracer instr_tracer_i (tracer_if, hart_id_i);
 
   program instr_tracer (
@@ -718,6 +722,7 @@ module ariane #(
       it.close();
     end
   endprogram
+  `endif
 
 `ifdef PITON_ARIANE
 
